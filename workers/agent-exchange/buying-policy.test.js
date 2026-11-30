@@ -49,20 +49,29 @@ test("rejects stale or non-HTTPS comparable evidence", () => {
   }, { now }), /HTTPS/);
 });
 
-test("rejects unsupported speculative appreciation without enforceable reimbursement", () => {
+test("rejects agent-supplied reimbursement verification flags", () => {
   assert.throws(() => evaluatePurchaseInvestment({
     purpose: "documented_reimbursement", currency: "USD", purchasePriceMinor: 1000,
-    reimbursement: { verified: false, enforceable: false, counterparty: "Someone", amountMinor: 2000, dueAt: "2026-12-20T00:00:00.000Z", evidenceUrl: "https://example.com/terms" }
-  }, { now }), /verified, enforceable/);
+    reimbursement: {
+      evidenceId: "claim-1", verified: true, enforceable: true,
+      counterparty: "Someone", amountMinor: 2000,
+      dueAt: "2026-12-20T00:00:00.000Z",
+      evidenceUrl: "https://example.com/terms"
+    }
+  }, { now }), /server-verified/);
 });
 
-test("accepts a documented reimbursement only when net return clears both thresholds", () => {
+test("accepts reimbursement only from a matching server-verified record and clears both thresholds", () => {
   const result = evaluatePurchaseInvestment({
     purpose: "documented_reimbursement",
     currency: "USD",
     purchasePriceMinor: 10000,
     shippingMinor: 500,
-    reimbursement: {
+    reimbursement: { evidenceId: "verified-claim-123" }
+  }, {
+    now,
+    verifiedReimbursement: {
+      evidenceId: "verified-claim-123",
       verified: true,
       enforceable: true,
       counterparty: "Verified Buyback Co.",
@@ -70,7 +79,7 @@ test("accepts a documented reimbursement only when net return clears both thresh
       dueAt: "2026-12-20T00:00:00.000Z",
       evidenceUrl: "https://contracts.example/agreement/123"
     }
-  }, { now });
+  });
   assert.equal(result.eligible, true);
   assert.equal(result.projectedNetProfitMinor, 1500);
   assert.equal(result.projectedReturnBps, 1428);
