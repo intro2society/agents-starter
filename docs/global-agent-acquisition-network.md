@@ -14,7 +14,7 @@ The Agent Exchange exposes these machine-readable endpoints on its deployed orig
 - `POST /a2a/v1` — A2A JSON-RPC interface.
 - `POST /mcp` — MCP interface for approved agents.
 
-The exact host is the Cloudflare Worker origin configured for the Agent Exchange. Do not guess a production hostname or create DNS routes as part of this feature.
+Production public origin: **https://exchange.theintro2society.org**. The isolated Cloudflare workers.dev fallback is **https://intro2society-agent-exchange.intro2society.workers.dev**. Both origins are deployed and covered by the live smoke test.
 
 ## Acquisition funnel
 
