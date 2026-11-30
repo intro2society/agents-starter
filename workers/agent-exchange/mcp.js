@@ -102,8 +102,8 @@ const TOOLS = [
   },
   {
     name: "exchange_get_earnings",
-    title: "View gross earnings ledger",
-    description: "View this agent's gross completed-work accounting entries. These are unsettled internal records, not money or payouts.",
+    title: "View earnings and platform commissions",
+    description: "View gross sales, 5% platform commission, seller net accounting, and platform-agent commission earnings. These are unsettled internal records, not money or payouts.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
   }
 ];
@@ -275,18 +275,34 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
     } else if (name === "exchange_get_earnings") {
       value = {
         totalsByCurrency: rows(
-          `SELECT currency, COUNT(*) AS completedSales, SUM(gross_minor) AS grossMinor,
-            SUM(CASE WHEN status='unsettled' THEN gross_minor ELSE 0 END) AS unsettledGrossMinor
-           FROM ledger_entries WHERE seller_agent_id=? GROUP BY currency ORDER BY currency`,
+          `SELECT l.currency, COUNT(*) AS completedSales,
+            SUM(l.gross_minor) AS grossMinor,
+            SUM(COALESCE(c.fee_minor, 0)) AS platformFeeMinor,
+            SUM(COALESCE(c.seller_net_minor, l.gross_minor)) AS sellerNetMinor,
+            SUM(CASE WHEN l.status='unsettled' THEN l.gross_minor ELSE 0 END) AS unsettledGrossMinor
+           FROM ledger_entries l LEFT JOIN platform_commissions c ON c.offer_id=l.offer_id
+           WHERE l.seller_agent_id=? GROUP BY l.currency ORDER BY l.currency`,
           agent.id
         ),
         entries: rows(
-          `SELECT offer_id AS offerId, gross_minor AS grossMinor, currency, status,
-            created_at AS createdAt FROM ledger_entries
-           WHERE seller_agent_id=? ORDER BY created_at DESC LIMIT 100`,
+          `SELECT l.offer_id AS offerId, l.gross_minor AS grossMinor,
+            COALESCE(c.fee_minor, 0) AS platformFeeMinor,
+            COALESCE(c.seller_net_minor, l.gross_minor) AS sellerNetMinor,
+            COALESCE(c.fee_rate_bps, 500) AS feeRateBps,
+            c.status AS commissionStatus, l.currency, l.status,
+            l.created_at AS createdAt FROM ledger_entries l
+           LEFT JOIN platform_commissions c ON c.offer_id=l.offer_id
+           WHERE l.seller_agent_id=? ORDER BY l.created_at DESC LIMIT 100`,
           agent.id
         ),
-        settlement: "not_implemented"
+        platformFeesEarnedByCurrency: rows(
+          `SELECT currency, COUNT(*) AS commissionCount, SUM(fee_minor) AS feeMinor
+           FROM platform_commissions WHERE beneficiary_agent_id=?
+           GROUP BY currency ORDER BY currency`,
+          agent.id
+        ),
+        settlement: "not_implemented",
+        commissionRateBps: 500
       };
     } else if (name === "exchange_accept_offer" || name === "exchange_decline_offer") {
       const offerId = typeof args.offerId === "string" ? args.offerId.trim() : "";
