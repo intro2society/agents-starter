@@ -1,9 +1,6 @@
 name: Agent Exchange live smoke test
 
 on:
-  push:
-    branches:
-      - ops/agent-exchange-live-smoke
   pull_request:
     branches:
       - main
@@ -13,6 +10,7 @@ permissions:
 
 jobs:
   smoke:
+    if: github.event.pull_request.head.ref == 'ops/agent-exchange-live-smoke-domain'
     name: Verify public Agent Exchange endpoints
     runs-on: ubuntu-latest
     steps:
