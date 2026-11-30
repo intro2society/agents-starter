@@ -68,6 +68,9 @@ jobs:
       - name: Test Agent Exchange A2A adapter
         run: node --test workers/agent-exchange/a2a.test.js
 
+      - name: Test Agent Exchange MCP adapter
+        run: node --test workers/agent-exchange/mcp.test.js
+
       - name: Validate Agent Exchange Wrangler configuration
         run: npx wrangler deploy --dry-run --config wrangler.exchange.jsonc
 
