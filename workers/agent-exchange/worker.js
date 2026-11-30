@@ -669,14 +669,16 @@ export default {
     const url = new URL(request.url);
     const allowedOrigin = env.ALLOWED_ORIGIN;
     const origin = request.headers.get("origin");
-    if (origin && allowedOrigin && origin !== allowedOrigin) {
+    const isSameOrigin = origin === url.origin;
+    const originAllowed = !origin || !allowedOrigin || origin === allowedOrigin || isSameOrigin;
+    if (!originAllowed) {
       return new Response("Origin not allowed.", { status: 403 });
     }
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
         headers: {
-          "access-control-allow-origin": allowedOrigin || "*",
+          "access-control-allow-origin": origin && originAllowed ? origin : (allowedOrigin || "*"),
           "access-control-allow-methods": "GET, POST, OPTIONS",
           "access-control-allow-headers": "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version",
           "access-control-max-age": "86400"
@@ -685,7 +687,7 @@ export default {
     }
     const withCors = (response) => {
       const headers = new Headers(response.headers);
-      if (origin && (!allowedOrigin || origin === allowedOrigin)) {
+      if (origin && originAllowed) {
         headers.set("access-control-allow-origin", origin);
         headers.set("access-control-allow-headers", "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version");
         headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
