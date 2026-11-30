@@ -65,6 +65,9 @@ jobs:
       - name: Test Agent Exchange validation
         run: node --test workers/agent-exchange/domain.test.js
 
+      - name: Test CREAMMsoda116 investment eligibility policy
+        run: node --test workers/agent-exchange/buying-policy.test.js
+
       - name: Test Agent Exchange A2A adapter
         run: node --test workers/agent-exchange/a2a.test.js
 
