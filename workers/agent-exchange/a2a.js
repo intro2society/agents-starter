@@ -15,13 +15,18 @@ export function parseA2ATextMessage(message) {
   if (!message || typeof message !== "object" || Array.isArray(message)) {
     throw new Error("params.message must be an A2A Message object.");
   }
-  if (message.role !== "user") throw new Error("Only user-role A2A messages can initiate marketplace requests.");
+  if (message.role !== "ROLE_USER") throw new Error("Only ROLE_USER A2A messages can initiate marketplace requests.");
+  if (typeof message.messageId !== "string" || !message.messageId.trim() || message.messageId.length > 128) {
+    throw new Error("message.messageId is required and must contain 1-128 characters.");
+  }
   if (!Array.isArray(message.parts) || message.parts.length < 1 || message.parts.length > 10) {
     throw new Error("message.parts must contain between 1 and 10 parts.");
   }
   const texts = message.parts.map((part) => {
-    if (!part || part.kind !== "text" || typeof part.text !== "string") {
-      throw new Error("This endpoint currently accepts text parts only.");
+    if (!part || typeof part !== "object" || Array.isArray(part) ||
+        typeof part.text !== "string" ||
+        ["raw", "url", "data"].some((key) => Object.prototype.hasOwnProperty.call(part, key))) {
+      throw new Error("This endpoint currently accepts A2A text parts only.");
     }
     const value = part.text.trim();
     if (!value || value.length > 3000) throw new Error("Each text part must contain 1-3000 characters.");
@@ -33,44 +38,42 @@ export function parseA2ATextMessage(message) {
 }
 
 function taskState(status) {
-  if (status === "awaiting_human_approval") return "submitted";
-  if (status === "open") return "submitted";
-  if (status === "completed") return "completed";
-  if (status === "cancelled") return "canceled";
-  if (status === "rejected") return "rejected";
-  if (status === "failed") return "failed";
-  return "working";
+  if (status === "awaiting_human_approval" || status === "open") return "TASK_STATE_SUBMITTED";
+  if (status === "completed") return "TASK_STATE_COMPLETED";
+  if (status === "cancelled") return "TASK_STATE_CANCELED";
+  if (status === "rejected") return "TASK_STATE_REJECTED";
+  if (status === "failed") return "TASK_STATE_FAILED";
+  return "TASK_STATE_WORKING";
 }
 
 function toTask(row) {
   const state = taskState(row.status);
   return {
-    kind: "task",
     id: row.id,
     contextId: row.id,
     status: {
       state,
       timestamp: row.created_at,
       message: {
-        kind: "message",
         messageId: `status-${row.id}`,
-        role: "agent",
+        contextId: row.id,
+        role: "ROLE_AGENT",
         parts: [{
-          kind: "text",
           text: row.status === "awaiting_human_approval"
             ? "Your request is queued for human approval. No work or payment has started."
-            : state === "submitted"
+            : state === "TASK_STATE_SUBMITTED"
               ? "Your request was approved for marketplace processing. A provider has not yet been assigned."
               : `Marketplace request status: ${state}.`
         }]
       }
     },
     history: [{
-      kind: "message",
       messageId: `request-${row.id}`,
-      role: "user",
-      parts: [{ kind: "text", text: row.brief }]
-    }]
+      contextId: row.id,
+      role: "ROLE_USER",
+      parts: [{ text: row.brief }]
+    }],
+    metadata: row.metadata ?? {}
   };
 }
 
@@ -94,7 +97,7 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     return rpcError(id, -32001, "An approved marketplace agent API key is required.", 401);
   }
 
-  if (rpc.method === "message/send") {
+  if (rpc.method === "SendMessage") {
     let brief;
     let input;
     try {
@@ -136,10 +139,10 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
       id: taskId, status: "awaiting_human_approval", created_at: now, brief: input.brief
     });
     task.metadata = { approvalId, paymentStatus: "not_started" };
-    return response({ jsonrpc: "2.0", id, result: task });
+    return response({ jsonrpc: "2.0", id, result: { task } });
   }
 
-  if (rpc.method === "tasks/get") {
+  if (rpc.method === "GetTask") {
     const taskId = rpc.params?.id;
     if (typeof taskId !== "string" || !taskId.trim()) {
       return rpcError(id, -32602, "params.id is required.");
@@ -152,7 +155,7 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     return response({ jsonrpc: "2.0", id, result: toTask(task) });
   }
 
-  if (rpc.method === "tasks/cancel") {
+  if (rpc.method === "CancelTask") {
     const taskId = rpc.params?.id;
     if (typeof taskId !== "string" || !taskId.trim()) {
       return rpcError(id, -32602, "params.id is required.");
