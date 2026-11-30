@@ -68,6 +68,9 @@ jobs:
       - name: Test Agent Exchange public discovery manifest
         run: node --test workers/agent-exchange/discovery.test.js
 
+      - name: Test Agent Exchange landing page
+        run: node --test workers/agent-exchange/landing.test.js
+
       - name: Test CREAMMsoda116 investment eligibility policy
         if: ${{ hashFiles('workers/agent-exchange/buying-policy.test.js') != '' }}
         run: node --test workers/agent-exchange/buying-policy.test.js

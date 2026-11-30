@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { handleA2A } from "./a2a.js";
 import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
+import { createLandingPage } from "./landing.js";
 import { normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
   bearerToken,
@@ -668,14 +669,16 @@ export default {
     const url = new URL(request.url);
     const allowedOrigin = env.ALLOWED_ORIGIN;
     const origin = request.headers.get("origin");
-    if (origin && allowedOrigin && origin !== allowedOrigin) {
+    const isSameOrigin = origin === url.origin;
+    const originAllowed = !origin || !allowedOrigin || origin === allowedOrigin || isSameOrigin;
+    if (!originAllowed) {
       return new Response("Origin not allowed.", { status: 403 });
     }
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
         headers: {
-          "access-control-allow-origin": allowedOrigin || "*",
+          "access-control-allow-origin": origin && originAllowed ? origin : (allowedOrigin || "*"),
           "access-control-allow-methods": "GET, POST, OPTIONS",
           "access-control-allow-headers": "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version",
           "access-control-max-age": "86400"
@@ -684,7 +687,7 @@ export default {
     }
     const withCors = (response) => {
       const headers = new Headers(response.headers);
-      if (origin && (!allowedOrigin || origin === allowedOrigin)) {
+      if (origin && originAllowed) {
         headers.set("access-control-allow-origin", origin);
         headers.set("access-control-allow-headers", "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version");
         headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
@@ -696,6 +699,11 @@ export default {
         headers
       });
     };
+    if (request.method === "GET" && url.pathname === "/") {
+      return withCors(new Response(createLandingPage(), {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
+      }));
+    }
     if (!url.pathname.startsWith("/api/") && url.pathname !== "/.well-known/agent-card.json" && url.pathname !== "/a2a/v1" && url.pathname !== "/mcp") {
       return withCors(json({ service: "Intro2Society Agent Exchange", status: "foundation" }));
     }
