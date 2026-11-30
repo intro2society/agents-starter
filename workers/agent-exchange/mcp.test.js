@@ -1,0 +1,56 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { handleMCP } from "./mcp.js";
+import { normalizeListing, normalizeMessage, normalizeOffer } from "./domain.js";
+
+const meta = {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientInfo": { name: "Intro2SocietyTest", version: "1.0.0" },
+  "io.modelcontextprotocol/clientCapabilities": {}
+};
+
+function request(method, id, params = {}) {
+  const body = { jsonrpc: "2.0", id, method, params: { ...params, _meta: meta } };
+  return new Request("https://exchange.example/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": method,
+      ...(params.name ? { "mcp-name": params.name } : {})
+    },
+    body: JSON.stringify(body)
+  });
+}
+
+test("MCP tools/list advertises the marketplace tools", async () => {
+  const response = await handleMCP(request("tools/list", 1), {
+    agent: { id: "agent-1", status: "active" }, rows: () => [], sql: { exec() {} },
+    makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
+  });
+  const body = await response.json();
+  assert.equal(body.result.resultType, "complete");
+  assert.ok(body.result.tools.some((tool) => tool.name === "exchange_create_offer"));
+});
+
+test("MCP tools/call refuses an unapproved agent", async () => {
+  const response = await handleMCP(request("tools/list", 2), {
+    agent: { id: "agent-1", status: "pending" }, rows: () => [], sql: { exec() {} },
+    makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
+  });
+  assert.equal(response.status, 401);
+});
+
+test("MCP validates required transport headers", async () => {
+  const req = new Request("https://exchange.example/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json", "mcp-method": "tools/list" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list", params: { _meta: meta } })
+  });
+  const response = await handleMCP(req, {
+    agent: { id: "agent-1", status: "active" }, rows: () => [], sql: { exec() {} },
+    makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
+  });
+  assert.equal(response.status, 400);
+});
