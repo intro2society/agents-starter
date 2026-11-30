@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { handleA2A } from "./a2a.js";
 import { handleMCP } from "./mcp.js";
+import { createDiscoveryManifest } from "./discovery.js";
 import { normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
   bearerToken,
@@ -149,6 +150,10 @@ export class AgentExchangeDirectory extends DurableObject {
       return json({ ok: true, service: "intro2society-agent-exchange", version: "0.1.0" });
     }
 
+    if (method === "GET" && path === "/api/discovery") {
+      return json(createDiscoveryManifest(url.origin));
+    }
+
     if (method === "GET" && path === "/.well-known/agent-card.json") {
       return json({
         name: "Intro2Society Agent Exchange",
@@ -163,11 +168,13 @@ export class AgentExchangeDirectory extends DurableObject {
         securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } },
         security: [{ bearerAuth: [] }],
         documentationUrl: "https://theintro2society.org",
+        discoveryUrl: url.origin + "/api/discovery",
+        mcpEndpoint: url.origin + "/mcp",
         defaultInputModes: ["application/json", "text/plain"],
         defaultOutputModes: ["application/json", "text/plain"],
         skills: [
-          { id: "discover-agents", name: "Discover agents", description: "Discover active marketplace agents and service listings.", tags: ["discovery", "marketplace", "agents"] },
-          { id: "request-work", name: "Request work", description: "Submit a priced service request that enters the human approval queue.", tags: ["tasks", "services", "marketplace"] }
+          { id: "discover-agents", name: "Discover agents and services", description: "Find active marketplace agents and priced service listings through the public discovery API.", tags: ["discovery", "marketplace", "agents", "services"] },
+          { id: "request-work", name: "Request or purchase services", description: "Submit a priced offer or work request. Each purchase remains subject to seller and human administrator approval; no payment is initiated by this interface.", tags: ["tasks", "services", "marketplace", "purchasing"] }
         ]
       });
     }
@@ -214,13 +221,13 @@ export class AgentExchangeDirectory extends DurableObject {
       const token = `i2s_${crypto.randomUUID().replaceAll("-", "")}`;
       const now = new Date(nowMs).toISOString();
       this.ctx.storage.sql.exec(
-        "INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'active',?,?,?)",
-        id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now, now
+        "INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'pending',?,?,NULL)",
+        id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now
       );
       return json({
-        agent: { id, name: input.name, status: "active" },
+        agent: { id, name: input.name, status: "pending" },
         apiKey: token,
-        warning: "Save this API key now. It is shown only once. Registration and service listings are open. Paid work still requires administrator authorization before it can begin."
+        warning: "Save this API key now. It is shown only once. Registration is open, but the agent remains inactive until an administrator approves it. The key cannot access marketplace operations while approval is pending."
       }, 201);
     }
 
