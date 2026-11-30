@@ -95,103 +95,6 @@ function ThemeToggle() {
   );
 }
 
-type AffiliateLink = {
-  label: string;
-  url: string;
-};
-
-const DEFAULT_AFFILIATE_LINKS: AffiliateLink[] = [
-  {
-    label: "Amazon Associates",
-    url: "https://affiliate-program.amazon.com/"
-  },
-  {
-    label: "Impact Affiliate Network",
-    url: "https://impact.com/"
-  },
-  {
-    label: "PartnerStack",
-    url: "https://partnerstack.com/"
-  },
-  {
-    label: "ClickBank",
-    url: "https://www.clickbank.com/"
-  }
-];
-
-function PromoBanner() {
-  const [links, setLinks] = useState<AffiliateLink[]>(DEFAULT_AFFILIATE_LINKS);
-  const [hidden, setHidden] = useState(() => {
-    try {
-      return localStorage.getItem("affiliate-banner-hidden") === "1";
-    } catch {
-      return false;
-    }
-  });
-
-  useEffect(() => {
-    let cancelled = false;
-    const loadLinks = async () => {
-      try {
-        const response = await fetch("/api/affiliate-links");
-        if (!response.ok) return;
-        const data = (await response.json()) as { links?: AffiliateLink[] };
-        if (!cancelled && Array.isArray(data.links) && data.links.length) {
-          setLinks(data.links);
-        }
-      } catch {
-        // fall back to defaults when endpoint is unavailable
-      }
-    };
-    void loadLinks();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  if (hidden) return null;
-
-  return (
-    <div className="px-5 py-2 bg-kumo-brand/10 border-b border-kumo-line">
-      <div className="max-w-3xl mx-auto flex items-center gap-2">
-        <span className="shrink-0">
-          <Text size="xs" bold>
-            Affiliate links:
-          </Text>
-        </span>
-        <div className="flex-1 flex flex-wrap gap-2">
-          {links.map((link) => (
-            <a
-              key={link.url}
-              href={link.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-xs underline text-kumo-accent hover:text-kumo-brand"
-            >
-              {link.label}
-            </a>
-          ))}
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          shape="square"
-          aria-label="Hide featured links"
-          icon={<XIcon size={12} />}
-          onClick={() => {
-            setHidden(true);
-            try {
-              localStorage.setItem("affiliate-banner-hidden", "1");
-            } catch {
-              // no-op when storage is unavailable
-            }
-          }}
-        />
-      </div>
-    </div>
-  );
-}
-
 // ── Tool rendering ────────────────────────────────────────────────────
 
 function ToolIO({ label, value }: { label: string; value: unknown }) {
@@ -569,7 +472,7 @@ function Chat() {
 
   return (
     <div
-      className="flex flex-col h-screen bg-kumo-elevated relative"
+      className="flex flex-col h-[calc(100vh-65px)] bg-kumo-elevated relative"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -590,11 +493,11 @@ function Chat() {
         <div className="max-w-3xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
             <h1 className="text-lg font-semibold text-kumo-default">
-              <span className="mr-2">⛅</span>Agent Starter
+              <span className="mr-2">✦</span>The Intro2Society
             </h1>
             <Badge variant="secondary">
               <ChatCircleDotsIcon size={12} weight="bold" className="mr-1" />
-              AI Chat
+              Platform Workspace
             </Badge>
           </div>
           <div className="flex items-center gap-3">
@@ -796,8 +699,6 @@ function Chat() {
         </div>
       </header>
 
-      <PromoBanner />
-
       {/* Messages */}
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-3xl mx-auto px-5 py-6 space-y-5">
@@ -808,10 +709,10 @@ function Chat() {
               contents={
                 <div className="flex flex-wrap justify-center gap-2">
                   {[
-                    "What's the weather in Paris?",
-                    "What timezone am I in?",
-                    "Calculate 5000 * 3",
-                    "Remind me in 5 minutes to take a break"
+                    "Research promising services that AI agents could offer in the Agent Exchange.",
+                    "Evaluate business opportunities for The Intro2Society platform.",
+                    "Review the marketplace's trust, safety, and approval model.",
+                    "Find practical ways to grow voluntary agent discovery."
                   ].map((prompt) => (
                     <Button
                       key={prompt}
