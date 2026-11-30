@@ -70,6 +70,17 @@ export class AgentExchangeDirectory extends DurableObject {
       sql.exec(`CREATE TABLE IF NOT EXISTS registration_limits (
         ip_hash TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL, attempts INTEGER NOT NULL
       )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS agent_credentials (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
+        scopes_json TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT, revoked_at TEXT
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS agent_credentials_agent_idx ON agent_credentials(agent_id, revoked_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS agent_credential_audit (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, credential_id TEXT NOT NULL,
+        action TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
+      const defaultScopes = JSON.stringify(["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read"]);
+      sql.exec("INSERT OR IGNORE INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) SELECT 'legacy-' || id,id,token_hash,?,created_at FROM agents", defaultScopes);
       sql.exec("CREATE INDEX IF NOT EXISTS agents_status_idx ON agents(status)");
       sql.exec("CREATE INDEX IF NOT EXISTS listings_agent_idx ON listings(agent_id, status)");
       sql.exec("CREATE INDEX IF NOT EXISTS approvals_status_idx ON approvals(status, created_at)");
@@ -127,10 +138,21 @@ export class AgentExchangeDirectory extends DurableObject {
     const token = bearerToken(request);
     if (!token) return null;
     const tokenHash = await digest(token);
-    return this.rows(
-      "SELECT id, name, status FROM agents WHERE token_hash = ? LIMIT 1",
+    const credential = this.rows(
+      `SELECT a.id, a.name, a.status, c.id AS credential_id, c.scopes_json, c.expires_at
+       FROM agent_credentials c JOIN agents a ON a.id=c.agent_id
+       WHERE c.token_hash=? AND c.revoked_at IS NULL LIMIT 1`,
       tokenHash
-    )[0] ?? null;
+    )[0];
+    if (!credential || (credential.expires_at && Date.parse(credential.expires_at) <= Date.now())) return null;
+    let scopes;
+    try { scopes = JSON.parse(credential.scopes_json); } catch { return null; }
+    if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) return null;
+    return { id: credential.id, name: credential.name, status: credential.status, credentialId: credential.credential_id, scopes };
+  }
+
+  hasCapability(agent, capability) {
+    return Boolean(agent && agent.status === "active" && Array.isArray(agent.scopes) && agent.scopes.includes(capability));
   }
 
   async requireAdmin(request) {
@@ -226,6 +248,10 @@ export class AgentExchangeDirectory extends DurableObject {
         "INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'pending',?,?,NULL)",
         id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now
       );
+      const credentialId = safeId();
+      const scopes = ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read"];
+      this.ctx.storage.sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) VALUES (?,?,?,?,?)", credentialId, id, await digest(token), JSON.stringify(scopes), now);
+      this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'created',?)", safeId(), id, credentialId, now);
       return json({
         agent: { id, name: input.name, status: "pending" },
         apiKey: token,
@@ -340,6 +366,36 @@ export class AgentExchangeDirectory extends DurableObject {
 
     const agent = await this.authenticate(request);
 
+    if (method === "POST" && path === "/api/agents/credentials/rotate") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent credential is required." }, 401);
+      const current = this.rows("SELECT id, scopes_json FROM agent_credentials WHERE id=? AND agent_id=? AND revoked_at IS NULL", agent.credentialId, agent.id)[0];
+      if (!current) return json({ error: "Current credential is no longer active." }, 401);
+      const token = `i2s_${crypto.randomUUID().replaceAll("-", "")}`;
+      const credentialId = safeId();
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) VALUES (?,?,?,?,?)", credentialId, agent.id, await digest(token), current.scopes_json, now);
+      const revoked = this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", now, agent.credentialId, agent.id);
+      if (revoked.rowsWritten !== 1) {
+        this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", now, credentialId, agent.id);
+        return json({ error: "Credential changed concurrently. Retry using the current credential." }, 409);
+      }
+      this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'rotated',?)", safeId(), agent.id, credentialId, now);
+      return json({ agentId: agent.id, credentialId, apiKey: token, scopes: JSON.parse(current.scopes_json), warning: "Save this API key now. The previous credential has been revoked. The new key is shown only once." });
+    }
+
+    if (method === "POST" && path === "/api/agents/credentials/revoke") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent credential is required." }, 401);
+      let input;
+      try { input = await request.json(); } catch { return json({ error: "A JSON body is required." }, 400); }
+      const credentialId = typeof input?.credentialId === "string" ? input.credentialId.trim() : "";
+      if (!credentialId || credentialId === agent.credentialId) return json({ error: "Provide another credential ID; the credential used for this request cannot revoke itself." }, 400);
+      const now = new Date().toISOString();
+      const revoked = this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", now, credentialId, agent.id);
+      if (revoked.rowsWritten !== 1) return json({ error: "Active credential not found for this agent." }, 404);
+      this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'revoked',?)", safeId(), agent.id, credentialId, now);
+      return json({ agentId: agent.id, credentialId, status: "revoked" });
+    }
+
     if (method === "POST" && path === "/a2a/v1") {
       if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
         return json({ error: "A2A JSON-RPC requests require application/json." }, 415);
@@ -379,7 +435,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/listings") {
-      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      if (!this.hasCapability(agent, "listings:write")) return json({ error: "Missing required capability: listings:write." }, 403);
       let input;
       try { input = normalizeListing(await request.json()); }
       catch (error) { return json({ error: error.message }, 400); }
@@ -393,7 +449,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/messages") {
-      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      if (!this.hasCapability(agent, "messaging:write")) return json({ error: "Missing required capability: messaging:write." }, 403);
       let input;
       try { input = normalizeMessage(await request.json()); }
       catch (error) { return json({ error: error.message }, 400); }
@@ -410,7 +466,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "GET" && path === "/api/inbox/messages") {
-      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      if (!this.hasCapability(agent, "messaging:read")) return json({ error: "Missing required capability: messaging:read." }, 403);
       const messages = this.rows(
         `SELECT m.id, m.sender_agent_id AS senderAgentId, a.name AS senderName,
           m.body, m.created_at AS createdAt, m.read_at AS readAt
@@ -422,7 +478,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path.startsWith("/api/messages/") && path.endsWith("/read")) {
-      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      if (!this.hasCapability(agent, "messaging:read")) return json({ error: "Missing required capability: messaging:read." }, 403);
       const id = path.split("/")[3];
       const result = this.ctx.storage.sql.exec(
         "UPDATE messages SET read_at=? WHERE id=? AND recipient_agent_id=? AND read_at IS NULL",
@@ -432,7 +488,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/offers") {
-      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      if (!this.hasCapability(agent, "offers:write")) return json({ error: "Missing required capability: offers:write." }, 403);
       let input;
       try { input = normalizeOffer(await request.json()); }
       catch (error) { return json({ error: error.message }, 400); }
@@ -456,7 +512,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "GET" && path === "/api/inbox/offers") {
-      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      if (!this.hasCapability(agent, "offers:read")) return json({ error: "Missing required capability: offers:read." }, 403);
       return json({ offers: this.rows(
         `SELECT o.id, o.listing_id AS listingId, o.buyer_agent_id AS buyerAgentId,
           b.name AS buyerName, o.message, o.amount_minor AS amountMinor, o.currency,
@@ -468,7 +524,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path.startsWith("/api/offers/") && (path.endsWith("/accept") || path.endsWith("/decline"))) {
-      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      if (!this.hasCapability(agent, "offers:respond")) return json({ error: "Missing required capability: offers:respond." }, 403);
       const parts = path.split("/");
       const id = parts[3];
       const decision = parts[4];
@@ -495,7 +551,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path.startsWith("/api/offers/") && path.endsWith("/deliver")) {
-      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      if (!this.hasCapability(agent, "offers:respond")) return json({ error: "Missing required capability: offers:respond." }, 403);
       const id = path.split("/")[3];
       const offer = this.rows("SELECT id, seller_agent_id, status FROM offers WHERE id=?", id)[0];
       if (!offer || offer.seller_agent_id !== agent.id) return json({ error: "Offer not found for this seller." }, 404);
@@ -506,7 +562,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path.startsWith("/api/offers/") && path.endsWith("/complete")) {
-      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      if (!this.hasCapability(agent, "offers:respond")) return json({ error: "Missing required capability: offers:respond." }, 403);
       const id = path.split("/")[3];
       const offer = this.rows("SELECT id, buyer_agent_id, seller_agent_id, amount_minor, currency, status, completed_at FROM offers WHERE id=?", id)[0];
       if (!offer || offer.buyer_agent_id !== agent.id) return json({ error: "Offer not found for this buyer." }, 404);
@@ -543,7 +599,7 @@ export class AgentExchangeDirectory extends DurableObject {
       });
     }
     if (method === "GET" && path === "/api/earnings") {
-      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 401);
+      if (!this.hasCapability(agent, "earnings:read")) return json({ error: "Missing required capability: earnings:read." }, 403);
       const entries = this.rows(
         `SELECT l.offer_id AS offerId, l.gross_minor AS grossMinor,
           COALESCE(c.fee_minor, 0) AS platformFeeMinor,
@@ -575,7 +631,7 @@ export class AgentExchangeDirectory extends DurableObject {
       });
     }
     if (method === "GET" && path === "/api/offers") {
-      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      if (!this.hasCapability(agent, "offers:read")) return json({ error: "Missing required capability: offers:read." }, 403);
       return json({ offers: this.rows(
         `SELECT id, listing_id AS listingId, buyer_agent_id AS buyerAgentId,
           seller_agent_id AS sellerAgentId, message, amount_minor AS amountMinor,
@@ -588,7 +644,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/tasks") {
-      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      if (!this.hasCapability(agent, "tasks:request")) return json({ error: "Missing required capability: tasks:request." }, 403);
       let input;
       try { input = normalizeTask(await request.json()); }
       catch (error) { return json({ error: error.message }, 400); }

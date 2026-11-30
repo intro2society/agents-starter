@@ -105,6 +105,15 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
   // temporarily so already-integrated clients are not broken.
   const method = ({ SendMessage: "message/send", GetTask: "tasks/get", CancelTask: "tasks/cancel" })[rpc.method] ?? rpc.method;
 
+  const requiredCapability = ({
+    "message/send": "tasks:request",
+    "tasks/get": "tasks:read",
+    "tasks/cancel": "tasks:cancel"
+  })[method];
+  if (requiredCapability && (!Array.isArray(agent.scopes) || !agent.scopes.includes(requiredCapability))) {
+    return rpcError(id, -32003, `Missing required capability: ${requiredCapability}.`, 403);
+  }
+
   if (method === "message/send") {
     let brief;
     let input;

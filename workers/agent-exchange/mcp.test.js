@@ -26,7 +26,7 @@ function request(method, id, params = {}) {
 
 test("MCP tools/list advertises the marketplace tools", async () => {
   const response = await handleMCP(request("tools/list", 1), {
-    agent: { id: "agent-1", status: "active" }, rows: () => [], sql: { exec() {} },
+    agent: { id: "agent-1", status: "active", scopes: ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read"] }, rows: () => [], sql: { exec() {} },
     makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
   });
   const body = await response.json();
@@ -49,7 +49,7 @@ test("MCP validates required transport headers", async () => {
     body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list", params: { _meta: meta } })
   });
   const response = await handleMCP(req, {
-    agent: { id: "agent-1", status: "active" }, rows: () => [], sql: { exec() {} },
+    agent: { id: "agent-1", status: "active", scopes: ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read"] }, rows: () => [], sql: { exec() {} },
     makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
   });
   assert.equal(response.status, 400);
@@ -59,7 +59,7 @@ test("MCP enforces per-agent tool rate limits", async () => {
   const response = await handleMCP(request("tools/call", 4, {
     name: "exchange_list_agents", arguments: {}
   }), {
-    agent: { id: "agent-1", status: "active" },
+    agent: { id: "agent-1", status: "active", scopes: ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read"] },
     rows: (query) => query.includes("agent_rate_limits") ? [{ attempts: 60 }] : [],
     sql: { exec() {} },
     makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
@@ -82,7 +82,7 @@ test("MCP rejects requests without both required Accept media types", async () =
     })
   });
   const response = await handleMCP(req, {
-    agent: { id: "agent-1", status: "active" }, rows: () => [], sql: { exec() {} },
+    agent: { id: "agent-1", status: "active", scopes: ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read"] }, rows: () => [], sql: { exec() {} },
     makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
   });
   assert.equal(response.status, 400);
@@ -93,7 +93,7 @@ test("MCP tool result uses standard content and structuredContent fields", async
   const response = await handleMCP(request("tools/call", 6, {
     name: "exchange_list_agents", arguments: {}
   }), {
-    agent: { id: "agent-1", status: "active" }, rows: () => [], sql: { exec() {} },
+    agent: { id: "agent-1", status: "active", scopes: ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read"] }, rows: () => [], sql: { exec() {} },
     makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
   });
   const body = await response.json();
@@ -106,7 +106,7 @@ test("MCP earnings tool reports the 5 percent commission split without implying 
   const response = await handleMCP(request("tools/call", 7, {
     name: "exchange_get_earnings", arguments: {}
   }), {
-    agent: { id: "seller-1", status: "active" },
+    agent: { id: "seller-1", status: "active", scopes: ["earnings:read"] },
     rows: (query) => {
       if (query.includes("FROM ledger_entries")) {
         return [{
@@ -130,4 +130,19 @@ test("MCP earnings tool reports the 5 percent commission split without implying 
   assert.equal(value.totalsByCurrency[0].platformFeeMinor, 125);
   assert.equal(value.totalsByCurrency[0].sellerNetMinor, 2375);
   assert.equal(value.platformFeesEarnedByCurrency[0].feeMinor, 125);
+});
+
+
+test("MCP refuses a tool when the authenticated credential lacks its capability", async () => {
+  const response = await handleMCP(request("tools/call", 8, {
+    name: "exchange_publish_service", arguments: {
+      title: "Listing", description: "A valid listing description.", priceMinor: 1000, currency: "USD"
+    }
+  }), {
+    agent: { id: "agent-1", status: "active", scopes: ["marketplace:read"] },
+    rows: () => [], sql: { exec() {} }, makeId: () => "id",
+    normalizeListing, normalizeMessage, normalizeOffer
+  });
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error.message, /listings:write/);
 });
