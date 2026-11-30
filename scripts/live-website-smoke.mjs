@@ -22,28 +22,32 @@ if (!Array.isArray(modelData.data) || !modelData.data.length) {
 }
 console.log("PASS: model discovery endpoint");
 
-const chat = await expectOk("/api/chat", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({
-    messages: [{
-      role: "user",
-      content: "Use current public-web research to explain Cloudflare Browser Rendering. Give a short answer and include the source URLs you consulted."
-    }]
-  })
+const chatBody = JSON.stringify({
+  messages: [{
+    role: "user",
+    content: "Use current public-web research to explain Cloudflare Browser Rendering. Give a short answer and include the source URLs you consulted."
+  }]
 });
-const chatData = JSON.parse(chat.body);
-const message = chatData.choices?.[0]?.message;
-const answer = message?.content;
-if (typeof answer !== "string" || answer.length < 30) {
-  throw new Error("Chat endpoint did not return a substantive assistant response");
+// Live research depends on external search and rendering; retry transient empty-source responses.
+let answer = "";
+for (let attempt = 1; attempt <= 3; attempt++) {
+  const chat = await expectOk("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: chatBody
+  });
+  const chatData = JSON.parse(chat.body);
+  const message = chatData.choices?.[0]?.message;
+  answer = message?.content;
+  if (typeof answer !== "string" || answer.length < 30) {
+    throw new Error("Chat endpoint did not return a substantive assistant response");
+  }
+  if (/https?:\/\//i.test(answer)) break;
+  console.log("CHAT_RESEARCH_DIAGNOSTIC", JSON.stringify({
+    attempt,
+    answerPreview: answer.slice(0, 300)
+  }));
 }
-// Emit a bounded diagnostic without logging request headers, credentials, or the full transcript.
-console.log("CHAT_RESEARCH_DIAGNOSTIC", JSON.stringify({
-  messageKeys: message && typeof message === "object" ? Object.keys(message) : [],
-  finishReason: chatData.choices?.[0]?.finish_reason ?? null,
-  answerPreview: answer.slice(0, 1200)
-}));
 if (!/https?:\/\//i.test(answer)) {
   throw new Error("Chat response did not cite any source URL; current web research could not be verified from the answer");
 }
