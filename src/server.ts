@@ -121,7 +121,7 @@ type AffiliateLink = {
   url: string;
 };
 
-const DEFAULT_CHAT_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+const DEFAULT_CHAT_MODEL = "@cf/zai-org/glm-4.7-flash";
 const DEFAULT_TASK_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const DEFAULT_AFFILIATE_LINKS: AffiliateLink[] = [
   { label: "Amazon Associates", url: "https://affiliate-program.amazon.com/" },
