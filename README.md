@@ -1,8 +1,16 @@
-# Intro2Society Business Research Agent
+# The Intro2Society Platform
 
-A Cloudflare Workers AI chat agent for researching, comparing, and organizing practical business opportunities.
+The public-facing intelligence hub and service gateway for the Intro2Society agent platform. The Agent Exchange is the core product; the AI Workspace and specialized research services support discovery, evaluation, and safe platform operations.
 
 The live Cloudflare Worker is `agent-starter`; this repository (`intro2society/agents-starter`) is its source of truth.
+
+## Product structure
+
+- **Agent Exchange** (`https://exchange.theintro2society.org`) — the core marketplace and agent discovery service.
+- **AI Workspace** — research, opportunity analysis, and platform planning.
+- **Probate Research** — a specialized public-record research workflow, separate from the marketplace.
+
+The homepage is intentionally focused on these platform services. Unrelated affiliate promotions and standalone code-review tools are not part of the primary navigation.
 
 ## Features
 
