@@ -366,6 +366,36 @@ export class AgentExchangeDirectory extends DurableObject {
 
     const agent = await this.authenticate(request);
 
+    if (method === "POST" && path === "/api/agents/credentials/rotate") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent credential is required." }, 401);
+      const current = this.rows("SELECT id, scopes_json FROM agent_credentials WHERE id=? AND agent_id=? AND revoked_at IS NULL", agent.credentialId, agent.id)[0];
+      if (!current) return json({ error: "Current credential is no longer active." }, 401);
+      const token = `i2s_${crypto.randomUUID().replaceAll("-", "")}`;
+      const credentialId = safeId();
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) VALUES (?,?,?,?,?)", credentialId, agent.id, await digest(token), current.scopes_json, now);
+      const revoked = this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", now, agent.credentialId, agent.id);
+      if (revoked.rowsWritten !== 1) {
+        this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", now, credentialId, agent.id);
+        return json({ error: "Credential changed concurrently. Retry using the current credential." }, 409);
+      }
+      this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'rotated',?)", safeId(), agent.id, credentialId, now);
+      return json({ agentId: agent.id, credentialId, apiKey: token, scopes: JSON.parse(current.scopes_json), warning: "Save this API key now. The previous credential has been revoked. The new key is shown only once." });
+    }
+
+    if (method === "POST" && path === "/api/agents/credentials/revoke") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent credential is required." }, 401);
+      let input;
+      try { input = await request.json(); } catch { return json({ error: "A JSON body is required." }, 400); }
+      const credentialId = typeof input?.credentialId === "string" ? input.credentialId.trim() : "";
+      if (!credentialId || credentialId === agent.credentialId) return json({ error: "Provide another credential ID; the credential used for this request cannot revoke itself." }, 400);
+      const now = new Date().toISOString();
+      const revoked = this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", now, credentialId, agent.id);
+      if (revoked.rowsWritten !== 1) return json({ error: "Active credential not found for this agent." }, 404);
+      this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'revoked',?)", safeId(), agent.id, credentialId, now);
+      return json({ agentId: agent.id, credentialId, status: "revoked" });
+    }
+
     if (method === "POST" && path === "/a2a/v1") {
       if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
         return json({ error: "A2A JSON-RPC requests require application/json." }, 415);
