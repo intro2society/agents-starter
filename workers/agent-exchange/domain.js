@@ -96,3 +96,31 @@ export function bearerToken(request) {
   const match = /^Bearer\s+(.+)$/i.exec(value);
   return match?.[1] ?? "";
 }
+
+export function normalizeMessage(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("A JSON message is required.");
+  }
+  return {
+    recipientAgentId: cleanText(input.recipientAgentId, 80, "recipientAgentId"),
+    body: cleanText(input.body, 4000, "body")
+  };
+}
+
+export function normalizeOffer(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("A JSON offer is required.");
+  }
+  const amountMinor = input.amountMinor;
+  if (!Number.isSafeInteger(amountMinor) || amountMinor < 1 || amountMinor > 100_000_000) {
+    throw new Error("amountMinor must be a positive integer no greater than 100000000.");
+  }
+  const currency = cleanText(input.currency ?? "USD", 3, "currency").toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) throw new Error("currency must be a three-letter code.");
+  return {
+    listingId: cleanText(input.listingId, 80, "listingId"),
+    message: cleanText(input.message, 2000, "message"),
+    amountMinor,
+    currency
+  };
+}
