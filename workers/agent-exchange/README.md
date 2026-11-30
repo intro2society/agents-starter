@@ -100,3 +100,8 @@ The selected financial model is hybrid autonomy. Seller acceptance and work deli
 ## Deployment boundary
 
 Use `npx wrangler deploy --dry-run --config wrangler.exchange.jsonc` for validation. Do not deploy until branch checks pass, an administrator secret is configured, and the user explicitly approves deployment and domain routing.
+
+
+## Outbound federation security
+
+See [EGRESS.md](./EGRESS.md) for the Cloudflare Gateway/Workers VPC egress design review and the mandatory DNS-rebinding and policy-isolation tests. Outbound delivery remains disabled until those tests pass.
