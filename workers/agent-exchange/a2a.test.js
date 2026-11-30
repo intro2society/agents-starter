@@ -51,7 +51,11 @@ function fakeStore() {
     if (query.startsWith("INSERT INTO approvals")) approvals.set(params[0], { id: params[0], status: "pending" });
     if (query.startsWith("UPDATE tasks")) {
       const row = tasks.get(params[0]);
-      if (row) row.status = "cancelled";
+      if (row && ["awaiting_human_approval", "open"].includes(row.status)) {
+        row.status = "cancelled";
+        return { rowsWritten: 1 };
+      }
+      return { rowsWritten: 0 };
     }
     if (query.startsWith("UPDATE approvals")) {
       for (const approval of approvals.values()) approval.status = "cancelled";
