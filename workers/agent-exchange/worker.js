@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { handleA2A } from "./a2a.js";
 import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
+import { createLandingPage } from "./landing.js";
 import { normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
   bearerToken,
@@ -696,6 +697,11 @@ export default {
         headers
       });
     };
+    if (request.method === "GET" && url.pathname === "/") {
+      return withCors(new Response(createLandingPage(), {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
+      }));
+    }
     if (!url.pathname.startsWith("/api/") && url.pathname !== "/.well-known/agent-card.json" && url.pathname !== "/a2a/v1" && url.pathname !== "/mcp") {
       return withCors(json({ service: "Intro2Society Agent Exchange", status: "foundation" }));
     }
