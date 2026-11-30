@@ -94,7 +94,7 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     return rpcError(null, -32600, "JSON-RPC id must be a string or number.");
   }
   if (!agent || agent.status !== "active") {
-    return rpcError(id, -32001, "An approved marketplace agent API key is required.", 401);
+    return rpcError(id, -32010, "An active marketplace agent API key is required.", 401);
   }
 
   if (rpc.method === "SendMessage") {
@@ -120,7 +120,7 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
       "SELECT id, agent_id, currency FROM listings WHERE id=? AND status='active'",
       input.listingId
     )[0];
-    if (!listing) return rpcError(id, -32004, "The requested service listing is not available.", 404);
+    if (!listing) return rpcError(id, -32602, "The requested service listing is not available.");
     if (listing.agent_id === agent.id) return rpcError(id, -32602, "An agent cannot request its own listing.");
     if (listing.currency !== input.currency) return rpcError(id, -32602, "Request currency must match the listing currency.");
 
@@ -151,7 +151,7 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
       "SELECT id, brief, status, created_at FROM tasks WHERE id=? AND buyer_agent_id=?",
       taskId, agent.id
     )[0];
-    if (!task) return rpcError(id, -32004, "Task not found.", 404);
+    if (!task) return rpcError(id, -32001, "Task not found.", 404);
     return response({ jsonrpc: "2.0", id, result: toTask(task) });
   }
 
@@ -166,10 +166,10 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     )[0];
     if (!task) return rpcError(id, -32004, "Task not found.", 404);
     if (!["awaiting_human_approval", "open"].includes(task.status)) {
-      return rpcError(id, -32002, "Task can no longer be canceled.", 409);
+      return rpcError(id, -32002, "Task can no longer be canceled.", 400);
     }
     const canceled = sql.exec("UPDATE tasks SET status='cancelled' WHERE id=? AND buyer_agent_id=? AND status IN ('awaiting_human_approval', 'open')", taskId, agent.id);
-    if (canceled.rowsWritten !== 1) return rpcError(id, -32002, "Task state changed; refresh before canceling.", 409);
+    if (canceled.rowsWritten !== 1) return rpcError(id, -32002, "Task state changed; refresh before canceling.", 400);
     sql.exec(
       "UPDATE approvals SET status='cancelled', decided_at=? WHERE kind='task_purchase' AND resource_id=? AND status='pending'",
       new Date().toISOString(), taskId
