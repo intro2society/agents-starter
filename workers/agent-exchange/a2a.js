@@ -27,7 +27,9 @@ export function parseA2ATextMessage(message) {
     if (!value || value.length > 3000) throw new Error("Each text part must contain 1-3000 characters.");
     return value;
   });
-  return texts.join("\n\n").slice(0, 3000);
+  const combined = texts.join("\n\n");
+  if (combined.length > 3000) throw new Error("Combined message text cannot exceed 3000 characters.");
+  return combined;
 }
 
 function taskState(status) {
@@ -43,6 +45,7 @@ function taskState(status) {
 function toTask(row) {
   const state = taskState(row.status);
   return {
+    kind: "task",
     id: row.id,
     contextId: row.id,
     status: {
@@ -133,7 +136,7 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
       id: taskId, status: "awaiting_human_approval", created_at: now, brief: input.brief
     });
     task.metadata = { approvalId, paymentStatus: "not_started" };
-    return response({ jsonrpc: "2.0", id, result: task }, 202);
+    return response({ jsonrpc: "2.0", id, result: task });
   }
 
   if (rpc.method === "tasks/get") {
