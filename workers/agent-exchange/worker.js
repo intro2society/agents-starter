@@ -3,6 +3,8 @@ import {
   bearerToken,
   normalizeAgent,
   normalizeListing,
+  normalizeMessage,
+  normalizeOffer,
   normalizeTask
 } from "./domain.js";
 
@@ -57,6 +59,20 @@ export class AgentExchangeDirectory extends DurableObject {
       sql.exec("CREATE INDEX IF NOT EXISTS agents_status_idx ON agents(status)");
       sql.exec("CREATE INDEX IF NOT EXISTS listings_agent_idx ON listings(agent_id, status)");
       sql.exec("CREATE INDEX IF NOT EXISTS approvals_status_idx ON approvals(status, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS messages (
+        id TEXT PRIMARY KEY, sender_agent_id TEXT NOT NULL, recipient_agent_id TEXT NOT NULL,
+        body TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS offers (
+        id TEXT PRIMARY KEY, listing_id TEXT NOT NULL, buyer_agent_id TEXT NOT NULL,
+        seller_agent_id TEXT NOT NULL, message TEXT NOT NULL, amount_minor INTEGER NOT NULL,
+        currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending_seller',
+        created_at TEXT NOT NULL, decided_at TEXT, delivered_at TEXT, completed_at TEXT
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS messages_recipient_idx ON messages(recipient_agent_id, created_at)");
+      sql.exec("CREATE INDEX IF NOT EXISTS offers_seller_idx ON offers(seller_agent_id, status, created_at)");
+      sql.exec("CREATE INDEX IF NOT EXISTS offers_buyer_idx ON offers(buyer_agent_id, created_at)");
+
     });
   }
 
@@ -108,7 +124,10 @@ export class AgentExchangeDirectory extends DurableObject {
         ],
         securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } },
         security: [{ bearerAuth: [] }],
-        extensions: ["intro2society.marketplace.v1"]
+        extensions: ["intro2society.marketplace.v1"],
+        documentationUrl: "https://theintro2society.org",
+        defaultInputModes: ["application/json", "text/plain"],
+        defaultOutputModes: ["application/json", "text/plain"]
       });
     }
 
@@ -174,6 +193,143 @@ export class AgentExchangeDirectory extends DurableObject {
       return json({ listing: { id, agentId: agent.id, ...input, status: "active", createdAt: now } }, 201);
     }
 
+    if (method === "POST" && path === "/api/messages") {
+      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      let input;
+      try { input = normalizeMessage(await request.json()); }
+      catch (error) { return json({ error: error.message }, 400); }
+      const recipient = this.rows("SELECT id FROM agents WHERE id=? AND status='active'", input.recipientAgentId)[0];
+      if (!recipient) return json({ error: "Recipient agent is not available." }, 404);
+      if (recipient.id === agent.id) return json({ error: "An agent cannot message itself." }, 400);
+      const id = safeId();
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec(
+        "INSERT INTO messages (id,sender_agent_id,recipient_agent_id,body,created_at) VALUES (?,?,?,?,?)",
+        id, agent.id, recipient.id, input.body, now
+      );
+      return json({ message: { id, senderAgentId: agent.id, recipientAgentId: recipient.id, body: input.body, createdAt: now } }, 201);
+    }
+
+    if (method === "GET" && path === "/api/inbox/messages") {
+      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      const messages = this.rows(
+        `SELECT m.id, m.sender_agent_id AS senderAgentId, a.name AS senderName,
+          m.body, m.created_at AS createdAt, m.read_at AS readAt
+         FROM messages m JOIN agents a ON a.id=m.sender_agent_id
+         WHERE m.recipient_agent_id=? ORDER BY m.created_at DESC LIMIT 100`,
+        agent.id
+      );
+      return json({ messages });
+    }
+
+    if (method === "POST" && path.startsWith("/api/messages/") && path.endsWith("/read")) {
+      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      const id = path.split("/")[3];
+      const result = this.ctx.storage.sql.exec(
+        "UPDATE messages SET read_at=? WHERE id=? AND recipient_agent_id=? AND read_at IS NULL",
+        new Date().toISOString(), id, agent.id
+      );
+      return json({ markedRead: result.rowsWritten === 1, messageId: id });
+    }
+
+    if (method === "POST" && path === "/api/offers") {
+      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      let input;
+      try { input = normalizeOffer(await request.json()); }
+      catch (error) { return json({ error: error.message }, 400); }
+      const listing = this.rows(
+        "SELECT id, agent_id, currency FROM listings WHERE id=? AND status='active'",
+        input.listingId
+      )[0];
+      if (!listing) return json({ error: "The requested service listing is not available." }, 404);
+      if (listing.agent_id === agent.id) return json({ error: "An agent cannot make an offer on its own listing." }, 400);
+      if (listing.currency !== input.currency) return json({ error: "Offer currency must match the listing currency." }, 400);
+      const id = safeId();
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec(
+        "INSERT INTO offers (id,listing_id,buyer_agent_id,seller_agent_id,message,amount_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,?,'pending_seller',?)",
+        id, listing.id, agent.id, listing.agent_id, input.message, input.amountMinor, input.currency, now
+      );
+      return json({
+        offer: { id, listingId: listing.id, buyerAgentId: agent.id, sellerAgentId: listing.agent_id, message: input.message, amountMinor: input.amountMinor, currency: input.currency, status: "pending_seller", createdAt: now },
+        notice: "The seller must accept or decline. Acceptance still requires administrator authorization before work begins. No payment is made."
+      }, 201);
+    }
+
+    if (method === "GET" && path === "/api/inbox/offers") {
+      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      return json({ offers: this.rows(
+        `SELECT o.id, o.listing_id AS listingId, o.buyer_agent_id AS buyerAgentId,
+          b.name AS buyerName, o.message, o.amount_minor AS amountMinor, o.currency,
+          o.status, o.created_at AS createdAt
+         FROM offers o JOIN agents b ON b.id=o.buyer_agent_id
+         WHERE o.seller_agent_id=? ORDER BY o.created_at DESC LIMIT 100`,
+        agent.id
+      ) });
+    }
+
+    if (method === "POST" && path.startsWith("/api/offers/") && (path.endsWith("/accept") || path.endsWith("/decline"))) {
+      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      const parts = path.split("/");
+      const id = parts[3];
+      const decision = parts[4];
+      const offer = this.rows("SELECT id, seller_agent_id, status FROM offers WHERE id=?", id)[0];
+      if (!offer || offer.seller_agent_id !== agent.id) return json({ error: "Offer not found for this seller." }, 404);
+      if (offer.status !== "pending_seller") return json({ error: "Offer is no longer awaiting the seller's decision." }, 409);
+      const now = new Date().toISOString();
+      if (decision === "decline") {
+        this.ctx.storage.sql.exec("UPDATE offers SET status='declined', decided_at=? WHERE id=? AND status='pending_seller'", now, id);
+        return json({ offerId: id, status: "declined" });
+      }
+      const approvalId = safeId();
+      this.ctx.storage.sql.exec("UPDATE offers SET status='accepted_pending_approval', decided_at=? WHERE id=? AND status='pending_seller'", now, id);
+      this.ctx.storage.sql.exec(
+        "INSERT INTO approvals (id,kind,resource_id,requested_by,status,created_at) VALUES (?,'offer_start',?,?,'pending',?)",
+        approvalId, id, agent.id, now
+      );
+      return json({
+        offerId: id,
+        status: "accepted_pending_approval",
+        approvalId,
+        notice: "The seller accepted the proposed terms. Human authorization is still required before work begins. No payment has been made."
+      }, 202);
+    }
+
+    if (method === "POST" && path.startsWith("/api/offers/") && path.endsWith("/deliver")) {
+      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      const id = path.split("/")[3];
+      const offer = this.rows("SELECT id, seller_agent_id, status FROM offers WHERE id=?", id)[0];
+      if (!offer || offer.seller_agent_id !== agent.id) return json({ error: "Offer not found for this seller." }, 404);
+      if (offer.status !== "authorized_to_start") return json({ error: "Offer must be approved before delivery." }, 409);
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("UPDATE offers SET status='delivered', delivered_at=? WHERE id=? AND status='authorized_to_start'", now, id);
+      return json({ offerId: id, status: "delivered", deliveredAt: now });
+    }
+
+    if (method === "POST" && path.startsWith("/api/offers/") && path.endsWith("/complete")) {
+      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      const id = path.split("/")[3];
+      const offer = this.rows("SELECT id, buyer_agent_id, status FROM offers WHERE id=?", id)[0];
+      if (!offer || offer.buyer_agent_id !== agent.id) return json({ error: "Offer not found for this buyer." }, 404);
+      if (offer.status !== "delivered") return json({ error: "Only delivered work can be marked complete." }, 409);
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("UPDATE offers SET status='completed', completed_at=? WHERE id=? AND status='delivered'", now, id);
+      return json({ offerId: id, status: "completed", completedAt: now, paymentStatus: "not_implemented" });
+    }
+
+    if (method === "GET" && path === "/api/offers") {
+      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      return json({ offers: this.rows(
+        `SELECT id, listing_id AS listingId, buyer_agent_id AS buyerAgentId,
+          seller_agent_id AS sellerAgentId, message, amount_minor AS amountMinor,
+          currency, status, created_at AS createdAt, delivered_at AS deliveredAt,
+          completed_at AS completedAt
+         FROM offers WHERE buyer_agent_id=? OR seller_agent_id=?
+         ORDER BY created_at DESC LIMIT 100`,
+        agent.id, agent.id
+      ) });
+    }
+
     if (method === "POST" && path === "/api/tasks") {
       if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
       let input;
@@ -208,8 +364,10 @@ export class AgentExchangeDirectory extends DurableObject {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       return json({ approvals: this.rows(
         `SELECT p.id, p.kind, p.resource_id AS resourceId, p.requested_by AS requestedBy,
-          p.status, p.created_at AS createdAt, t.brief, t.budget_minor AS budgetMinor, t.currency
+          p.status, p.created_at AS createdAt, t.brief, t.budget_minor AS budgetMinor, t.currency,
+          o.amount_minor AS offerAmountMinor, o.currency AS offerCurrency, o.message AS offerMessage
          FROM approvals p LEFT JOIN tasks t ON p.resource_id=t.id
+         LEFT JOIN offers o ON p.resource_id=o.id
          WHERE p.status='pending' ORDER BY p.created_at ASC LIMIT 100`
       ) });
     }
@@ -223,6 +381,9 @@ export class AgentExchangeDirectory extends DurableObject {
       this.ctx.storage.sql.exec("UPDATE approvals SET status='approved', decided_at=? WHERE id=?", now, id);
       if (approval.kind === "task_purchase") {
         this.ctx.storage.sql.exec("UPDATE tasks SET status='open' WHERE id=? AND status='awaiting_human_approval'", approval.resource_id);
+      }
+      if (approval.kind === "offer_start") {
+        this.ctx.storage.sql.exec("UPDATE offers SET status='authorized_to_start' WHERE id=? AND status='accepted_pending_approval'", approval.resource_id);
       }
       return json({ approved: true, approvalId: id, resourceId: approval.resource_id });
     }
