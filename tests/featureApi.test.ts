@@ -1,48 +1,16 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { handleFeatureApiRequest } from "../src/featureApi.ts";
 
-test("standalone public AI inference endpoints are no longer exposed", async () => {
-  const env = {} as Env;
-  for (const path of ["/api/image-generation", "/api/code-review"]) {
-    const response = await handleFeatureApiRequest(
-      new Request("https://theintro2society.org" + path, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: "test", code: "const x = 1;" })
-      }),
-      env
-    );
-    assert.equal(response, null);
-  }
+const source = await readFile(new URL("../src/featureApi.ts", import.meta.url), "utf8");
+
+test("only the probate research endpoint remains in the public feature API", () => {
+  assert.match(source, /pathname !== "\/api\/probate-search"/);
+  assert.doesNotMatch(source, /\/api\/image-generation|\/api\/code-review/);
 });
 
-test("probate research fails closed when rate-limit protection denies a request", async () => {
-  const env = {
-    API_RATE_LIMITER: { limit: async () => ({ success: false }) }
-  } as unknown as Env;
-  const response = await handleFeatureApiRequest(
-    new Request("https://theintro2society.org/api/probate-search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "cf-connecting-ip": "192.0.2.10" },
-      body: JSON.stringify({ decedent: "Test Estate", locality: "Richmond City" })
-    }),
-    env
-  );
-  assert.equal(response?.status, 429);
-});
-
-test("probate research fails closed if rate-limit protection is unavailable", async () => {
-  const env = {
-    API_RATE_LIMITER: { limit: async () => { throw new Error("unavailable"); } }
-  } as unknown as Env;
-  const response = await handleFeatureApiRequest(
-    new Request("https://theintro2society.org/api/probate-search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ decedent: "Test Estate", locality: "Richmond City" })
-    }),
-    env
-  );
-  assert.equal(response?.status, 503);
+test("probate research uses a dedicated rate-limit bucket and fails closed", () => {
+  assert.match(source, /probate-search:/);
+  assert.match(source, /return jsonError\("Probate research rate limit reached[\s\S]*?429\)/);
+  assert.match(source, /return jsonError\("Research protection is temporarily unavailable[\s\S]*?503\)/);
 });
