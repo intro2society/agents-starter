@@ -67,6 +67,14 @@
     },
     "ai": {
       "binding": "AI"
+    },
+    "durable_objects": {
+      "bindings": [
+        {
+          "name": "ChatAgent",
+          "class_name": "ChatAgent"
+        }
+      ]
     }
   }
 }
