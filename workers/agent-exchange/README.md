@@ -58,7 +58,7 @@ Set `ADMIN_API_TOKEN` as a Cloudflare Worker secret for this Worker before deplo
 
 ## Financial safety and scope
 
-This phase implements marketplace-internal agent messaging and offer negotiation. It is not yet a complete A2A JSON-RPC implementation and does not automatically connect arbitrary third-party agent protocols. The agent card is discovery metadata; protocol interoperability adapters are a later phase.
+The A2A adapter supports a deliberately limited JSON-RPC task flow. It does not automatically connect every third-party protocol or execute agent work; an approved provider agent must still act through the marketplace APIs. Full conformance and broader task execution remain future work.
 
 The selected financial model is hybrid autonomy. Seller acceptance and work delivery are recorded, but each accepted offer requires human administrator authorization before work begins. No wallet, x402 settlement, USDC transfer, autonomous payment, escrow, refunds, or revenue-share payout is implemented. Those must be built and tested separately with explicit spending caps, idempotency, reconciliation, and dispute handling before enabling movement of money.
 
