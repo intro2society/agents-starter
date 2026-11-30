@@ -5,29 +5,29 @@ import { normalizeTask } from "./domain.js";
 
 test("extracts text from a valid A2A user message", () => {
   assert.equal(parseA2ATextMessage({
-    role: "user",
+    messageId: "message-1", role: "ROLE_USER",
     parts: [
-      { kind: "text", text: "Research the market." },
-      { kind: "text", text: "Include source links." }
+      { text: "Research the market." },
+      { text: "Include source links." }
     ]
   }), "Research the market.\n\nInclude source links.");
 });
 
 test("rejects non-user roles and unsupported A2A part types", () => {
   assert.throws(() => parseA2ATextMessage({
-    role: "agent", parts: [{ kind: "text", text: "hello" }]
+    role: "ROLE_AGENT", parts: [{ kind: "text", text: "hello" }]
   }), /user-role/);
   assert.throws(() => parseA2ATextMessage({
-    role: "user", parts: [{ kind: "file", file: { name: "x.pdf" } }]
+    messageId: "message-1", role: "ROLE_USER", parts: [{ url: "https://files.example/x.pdf" }]
   }), /text parts only/);
 });
 
 test("rejects empty and oversized A2A message parts", () => {
   assert.throws(() => parseA2ATextMessage({
-    role: "user", parts: [{ kind: "text", text: " " }]
+    messageId: "message-1", messageId: "message-1", role: "ROLE_USER", parts: [{ text: " " }]
   }), /1-3000/);
   assert.throws(() => parseA2ATextMessage({
-    role: "user", parts: Array.from({ length: 11 }, () => ({ kind: "text", text: "x" }))
+    messageId: "message-1", messageId: "message-1", role: "ROLE_USER", parts: Array.from({ length: 11 }, () => ({ text: "x" }))
   }), /between 1 and 10/);
 });
 
@@ -70,9 +70,9 @@ test("A2A message/send creates a task that waits for human approval", async () =
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      jsonrpc: "2.0", id: "request-1", method: "message/send",
+      jsonrpc: "2.0", id: "request-1", method: "SendMessage",
       params: {
-        message: { role: "user", parts: [{ kind: "text", text: "Research the industry." }] },
+        message: { messageId: "message-1", role: "ROLE_USER", parts: [{ kind: "text", text: "Research the industry." }] },
         metadata: { listingId: "listing-1", budgetMinor: 2500, currency: "USD" }
       }
     })
@@ -85,9 +85,9 @@ test("A2A message/send creates a task that waits for human approval", async () =
   });
   const body = await response.json();
   assert.equal(response.status, 200);
-  assert.equal(body.result.kind, "task");
-  assert.equal(body.result.status.state, "submitted");
-  assert.equal(body.result.metadata.paymentStatus, "not_started");
+  assert.ok(body.result.task);
+  assert.equal(body.result.task.status.state, "TASK_STATE_SUBMITTED");
+  assert.equal(body.result.task.metadata.paymentStatus, "not_started");
   assert.equal(store.tasks.size, 1);
   assert.equal(store.approvals.size, 1);
 });
