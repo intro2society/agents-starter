@@ -70,7 +70,7 @@ test("outbound network delivery remains explicitly disabled", () => {
 
 test("normalizes plain DNS hostnames and rejects unsafe allowlist entries", () => {
   assert.equal(normalizeAllowedHostname(" Partner.Example "), "partner.example");
-  for (const value of ["localhost", "127.0.0.1", "partner.example/path", "*.example.com", "partner.example:443", "partner..example", "partner.example."]) {
+  for (const value of ["localhost", "127.0.0.1", "partner.example/path", "*.example.com", "partner.example:443", "partner..example", "partner.example.", "bad_host.example", "-bad.example", "bad-.example"]) {
     assert.throws(() => normalizeAllowedHostname(value));
   }
 });
