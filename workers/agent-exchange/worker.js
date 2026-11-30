@@ -237,6 +237,8 @@ export class AgentExchangeDirectory extends DurableObject {
         }
         const allowedHosts = this.rows("SELECT hostname FROM federation_allowed_hosts").map((row) => row.hostname);
         const candidate = validateRemoteAgentCard(input.card, { cardUrl: input.cardUrl, allowedHosts });
+        const duplicate = this.rows("SELECT id FROM federation_candidates WHERE endpoint_url=? AND status IN ('pending_review','approved_pending_live_verification') LIMIT 1", candidate.endpointUrl)[0];
+        if (duplicate) return json({ error: "This endpoint already has an active review record.", candidateId: duplicate.id }, 409);
         const id = safeId(), approvalId = safeId(), now = new Date().toISOString();
         this.ctx.storage.sql.exec("INSERT INTO federation_candidates (id,name,hostname,card_url,endpoint_url,submitted_by,status,created_at) VALUES (?,?,?,?,?,?,'pending_review',?)", id, candidate.name, candidate.hostname, candidate.cardUrl, candidate.endpointUrl, submitter.id, now);
         this.ctx.storage.sql.exec("INSERT INTO approvals (id,kind,resource_id,requested_by,status,created_at) VALUES (?,'remote_agent_review',?,?,'pending',?)", approvalId, id, submitter.id, now);
@@ -256,6 +258,17 @@ export class AgentExchangeDirectory extends DurableObject {
       this.ctx.storage.sql.exec("UPDATE federation_candidates SET status='approved_pending_live_verification', approved_at=? WHERE id=? AND status='pending_review'", now, id);
       this.ctx.storage.sql.exec("UPDATE approvals SET status='approved', decided_at=? WHERE kind='remote_agent_review' AND resource_id=? AND status='pending'", now, id);
       return json({ candidateId: id, status: "approved_pending_live_verification", notice: "Administrator review is recorded. The remote card has not been fetched or live-verified; no outbound communication is enabled." });
+    }
+
+    if (method === "POST" && path.startsWith("/api/admin/federation/candidates/") && path.endsWith("/reject")) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[5];
+      const candidate = this.rows("SELECT id, status FROM federation_candidates WHERE id=?", id)[0];
+      if (!candidate || candidate.status !== "pending_review") return json({ error: "Pending federation candidate not found." }, 404);
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("UPDATE federation_candidates SET status='rejected' WHERE id=? AND status='pending_review'", id);
+      this.ctx.storage.sql.exec("UPDATE approvals SET status='rejected', decided_at=? WHERE kind='remote_agent_review' AND resource_id=? AND status='pending'", now, id);
+      return json({ candidateId: id, status: "rejected", outboundDelivery: "disabled" });
     }
 
     const agent = await this.authenticate(request);
