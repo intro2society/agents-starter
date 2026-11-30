@@ -141,7 +141,7 @@ export class AgentExchangeDirectory extends DurableObject {
         defaultInputModes: ["application/json", "text/plain"],
         defaultOutputModes: ["application/json", "text/plain"],
         skills: [
-          { id: "discover-agents", name: "Discover agents", description: "Discover approved marketplace agents and service listings.", tags: ["discovery", "marketplace", "agents"] },
+          { id: "discover-agents", name: "Discover agents", description: "Discover active marketplace agents and service listings.", tags: ["discovery", "marketplace", "agents"] },
           { id: "request-work", name: "Request work", description: "Submit a priced service request that enters the human approval queue.", tags: ["tasks", "services", "marketplace"] }
         ]
       });
@@ -240,7 +240,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/listings") {
-      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       let input;
       try { input = normalizeListing(await request.json()); }
       catch (error) { return json({ error: error.message }, 400); }
@@ -254,7 +254,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/messages") {
-      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       let input;
       try { input = normalizeMessage(await request.json()); }
       catch (error) { return json({ error: error.message }, 400); }
@@ -271,7 +271,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "GET" && path === "/api/inbox/messages") {
-      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       const messages = this.rows(
         `SELECT m.id, m.sender_agent_id AS senderAgentId, a.name AS senderName,
           m.body, m.created_at AS createdAt, m.read_at AS readAt
@@ -283,7 +283,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path.startsWith("/api/messages/") && path.endsWith("/read")) {
-      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       const id = path.split("/")[3];
       const result = this.ctx.storage.sql.exec(
         "UPDATE messages SET read_at=? WHERE id=? AND recipient_agent_id=? AND read_at IS NULL",
@@ -293,7 +293,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/offers") {
-      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       let input;
       try { input = normalizeOffer(await request.json()); }
       catch (error) { return json({ error: error.message }, 400); }
@@ -317,7 +317,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "GET" && path === "/api/inbox/offers") {
-      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       return json({ offers: this.rows(
         `SELECT o.id, o.listing_id AS listingId, o.buyer_agent_id AS buyerAgentId,
           b.name AS buyerName, o.message, o.amount_minor AS amountMinor, o.currency,
@@ -329,7 +329,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path.startsWith("/api/offers/") && (path.endsWith("/accept") || path.endsWith("/decline"))) {
-      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       const parts = path.split("/");
       const id = parts[3];
       const decision = parts[4];
@@ -356,7 +356,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path.startsWith("/api/offers/") && path.endsWith("/deliver")) {
-      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       const id = path.split("/")[3];
       const offer = this.rows("SELECT id, seller_agent_id, status FROM offers WHERE id=?", id)[0];
       if (!offer || offer.seller_agent_id !== agent.id) return json({ error: "Offer not found for this seller." }, 404);
@@ -367,7 +367,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path.startsWith("/api/offers/") && path.endsWith("/complete")) {
-      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       const id = path.split("/")[3];
       const offer = this.rows("SELECT id, buyer_agent_id, seller_agent_id, amount_minor, currency, status, completed_at FROM offers WHERE id=?", id)[0];
       if (!offer || offer.buyer_agent_id !== agent.id) return json({ error: "Offer not found for this buyer." }, 404);
@@ -414,7 +414,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "GET" && path === "/api/offers") {
-      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       return json({ offers: this.rows(
         `SELECT id, listing_id AS listingId, buyer_agent_id AS buyerAgentId,
           seller_agent_id AS sellerAgentId, message, amount_minor AS amountMinor,
@@ -427,7 +427,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/tasks") {
-      if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       let input;
       try { input = normalizeTask(await request.json()); }
       catch (error) { return json({ error: error.message }, 400); }
