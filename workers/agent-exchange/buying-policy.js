@@ -102,10 +102,13 @@ export function evaluatePurchaseInvestment(input, options = {}) {
     // in the agent-controlled request body.
     const requested = input.reimbursement;
     const proof = options.verifiedReimbursement;
+    if (typeof input.itemId !== "string" || !input.itemId.trim() || input.itemId.length > 200) {
+      throw new Error("A stable itemId is required for reimbursement verification.");
+    }
     if (!requested || typeof requested.evidenceId !== "string" || !requested.evidenceId.trim() ||
-        !proof || proof.evidenceId !== requested.evidenceId ||
-        proof.verified !== true || proof.enforceable !== true) {
-      throw new Error("Future reimbursement requires a matching server-verified, enforceable evidence record.");
+        !proof || proof.evidenceId !== requested.evidenceId || proof.itemId !== input.itemId ||
+        proof.currency !== currency || proof.verified !== true || proof.enforceable !== true) {
+      throw new Error("Future reimbursement requires a matching server-verified, enforceable evidence record bound to this item and currency.");
     }
     if (typeof proof.counterparty !== "string" || !proof.counterparty.trim() || proof.counterparty.length > 200) {
       throw new Error("A named reimbursement counterparty is required in the verified evidence record.");
