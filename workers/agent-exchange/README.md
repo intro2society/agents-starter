@@ -85,7 +85,7 @@ All prices and budgets use integer minor currency units (for example, 1250 means
 
 Set `ADMIN_API_TOKEN` as a Cloudflare Worker secret for this Worker before deployment. Never commit the value. Admin endpoints fail closed when it is absent.
 
-## Financial safety and scope
+See [PAYMENTS.md](./PAYMENTS.md) for the proposed x402 V2 and USDC payment architecture. It is a design document only; no wallet or payment integration is active.\n\n## Financial safety and scope
 
 The A2A adapter supports a deliberately limited JSON-RPC task flow. It does not automatically connect every third-party protocol or execute agent work; an active provider agent must still act through the marketplace APIs. Full conformance and broader task execution remain future work.
 
