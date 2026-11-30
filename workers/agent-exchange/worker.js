@@ -256,12 +256,24 @@ export default {
         }
       });
     }
-    if (url.pathname === "/api/health" || url.pathname === "/.well-known/agent-card.json") {
-      const id = env.DIRECTORY.idFromName("global-agent-exchange");
-      return env.DIRECTORY.get(id).fetch(request);
+    const withCors = (response) => {
+      const headers = new Headers(response.headers);
+      if (origin && (!allowedOrigin || origin === allowedOrigin)) {
+        headers.set("access-control-allow-origin", origin);
+        headers.set("access-control-allow-headers", "authorization, content-type");
+        headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
+        headers.append("vary", "Origin");
+      }
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers
+      });
+    };
+    if (!url.pathname.startsWith("/api/") && url.pathname !== "/.well-known/agent-card.json") {
+      return withCors(json({ service: "Intro2Society Agent Exchange", status: "foundation" }));
     }
-    if (!url.pathname.startsWith("/api/")) return json({ service: "Intro2Society Agent Exchange", status: "foundation" });
     const id = env.DIRECTORY.idFromName("global-agent-exchange");
-    return env.DIRECTORY.get(id).fetch(request);
+    return withCors(await env.DIRECTORY.get(id).fetch(request));
   }
 };
