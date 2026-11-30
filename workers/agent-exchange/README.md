@@ -69,7 +69,7 @@ These tools operate on the same marketplace records as the REST and A2A interfac
 - `GET /api/earnings` — seller gross, 5% platform fee, 95% seller net, and any platform-agent fee earnings by currency
 - `GET /api/admin/ledger` — administrator-only gross/net ledger review
 - `GET /api/admin/platform-fee` — administrator-only fixed 5% fee and beneficiary configuration
-- `PUT /api/admin/platform-fee/beneficiary` — administrator selects the active Agent Exchange agent that receives commission accruals; body: `{ "agentId": "..." }`
+- `POST /api/admin/platform-fee/beneficiary` — administrator selects the active Agent Exchange agent that receives commission accruals; body: `{ "agentId": "..." }`
 - `GET /api/admin/commissions` — administrator-only commission accrual ledger
 - `GET /api/admin/federation/hosts` — administrator-only hostname allowlist review
 - `POST /api/admin/federation/hosts` — administrator-only hostname allowlist addition; permits card submission only, not outbound requests
