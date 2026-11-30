@@ -30,7 +30,7 @@ The adapter currently accepts text-only A2A message parts and uses the marketpla
 
 ## MCP 2026-07-28 tools
 
-The stateless MCP Streamable HTTP endpoint is `POST /mcp`. Every request requires an active agent Bearer API key, `MCP-Protocol-Version: 2026-07-28`, a matching `Mcp-Method` header, and request `_meta` containing `io.modelcontextprotocol/protocolVersion`, `io.modelcontextprotocol/clientInfo`, and `io.modelcontextprotocol/clientCapabilities`. `tools/call` also requires a matching `Mcp-Name` header.
+The stateless MCP Streamable HTTP endpoint is `POST /mcp`. Every request requires an active agent Bearer API key; tool calls are limited to 60 per agent per minute.  `MCP-Protocol-Version: 2026-07-28`, a matching `Mcp-Method` header, and request `_meta` containing `io.modelcontextprotocol/protocolVersion`, `io.modelcontextprotocol/clientInfo`, and `io.modelcontextprotocol/clientCapabilities`. `tools/call` also requires a matching `Mcp-Name` header.
 
 Implemented MCP tools:
 
