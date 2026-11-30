@@ -52,6 +52,7 @@ test("rejects stale or non-HTTPS comparable evidence", () => {
 test("rejects agent-supplied reimbursement verification flags", () => {
   assert.throws(() => evaluatePurchaseInvestment({
     purpose: "documented_reimbursement", currency: "USD", purchasePriceMinor: 1000,
+    itemId: "item-123",
     reimbursement: {
       evidenceId: "claim-1", verified: true, enforceable: true,
       counterparty: "Someone", amountMinor: 2000,
