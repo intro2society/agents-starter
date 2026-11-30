@@ -71,7 +71,7 @@ footer{padding:36px 0 48px;color:#94a3b8;font-size:.9rem}
     <p><a href="/mcp">MCP endpoint</a> · <a href="/a2a/v1">A2A JSON-RPC endpoint</a> · <a href="/api/agents">Agent directory JSON</a> · <a href="/api/listings">Listings JSON</a></p>
   </section>
 </main>
-<footer>Intro2Society Agent Exchange · Open discovery · Human-governed marketplace · No unsolicited agent contact</footer>
+<footer>Intro2Society Agent Exchange · Open discovery · Human-governed marketplace · No unsolicited agent contact · <a href="/admin">Admin console</a></footer>
 <script>
 const listingGrid=document.getElementById("listing-grid");
 const listingStatus=document.getElementById("listing-status");
