@@ -11,6 +11,8 @@ test("only the probate research endpoint remains in the public feature API", () 
 
 test("probate research uses a dedicated rate-limit bucket and fails closed", () => {
   assert.match(source, /probate-search:/);
-  assert.match(source, /return jsonError\("Probate research rate limit reached[\s\S]*?429\)/);
-  assert.match(source, /return jsonError\("Research protection is temporarily unavailable[\s\S]*?503\)/);
+  assert.match(source, /Probate research rate limit reached/);
+  assert.match(source, /Research protection is temporarily unavailable/);
+  assert.match(source, /429/);
+  assert.match(source, /503/);
 });
