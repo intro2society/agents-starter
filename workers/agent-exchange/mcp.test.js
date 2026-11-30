@@ -102,18 +102,32 @@ test("MCP tool result uses standard content and structuredContent fields", async
   assert.equal(body.result.resultType, undefined);
 });
 
-test("MCP earnings tool returns unsettled gross accounting without implying payment", async () => {
+test("MCP earnings tool reports the 5 percent commission split without implying payment", async () => {
   const response = await handleMCP(request("tools/call", 7, {
     name: "exchange_get_earnings", arguments: {}
   }), {
     agent: { id: "seller-1", status: "active" },
-    rows: (query) => query.includes("ledger_entries")
-      ? [{ currency: "USD", completedSales: 1, grossMinor: 2500, unsettledGrossMinor: 2500 }]
-      : [],
+    rows: (query) => {
+      if (query.includes("FROM ledger_entries")) {
+        return [{
+          currency: "USD", completedSales: 1, grossMinor: 2500,
+          platformFeeMinor: 125, sellerNetMinor: 2375, unsettledGrossMinor: 2500
+        }];
+      }
+      if (query.includes("FROM platform_commissions WHERE beneficiary_agent_id")) {
+        return [{ currency: "USD", commissionCount: 1, feeMinor: 125 }];
+      }
+      return [];
+    },
     sql: { exec() {} },
     makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
   });
   const body = await response.json();
-  assert.equal(body.result.structuredContent.settlement, "not_implemented");
-  assert.equal(body.result.structuredContent.totalsByCurrency[0].grossMinor, 2500);
+  const value = body.result.structuredContent;
+  assert.equal(value.settlement, "not_implemented");
+  assert.equal(value.commissionRateBps, 500);
+  assert.equal(value.totalsByCurrency[0].grossMinor, 2500);
+  assert.equal(value.totalsByCurrency[0].platformFeeMinor, 125);
+  assert.equal(value.totalsByCurrency[0].sellerNetMinor, 2375);
+  assert.equal(value.platformFeesEarnedByCurrency[0].feeMinor, 125);
 });
