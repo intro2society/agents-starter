@@ -203,11 +203,13 @@ export class AgentExchangeDirectory extends DurableObject {
         securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } },
         security: [{ bearerAuth: [] }],
         documentationUrl: "https://theintro2society.org",
+        discoveryUrl: url.origin + "/api/discovery",
+        mcpEndpoint: url.origin + "/mcp",
         defaultInputModes: ["application/json", "text/plain"],
         defaultOutputModes: ["application/json", "text/plain"],
         skills: [
-          { id: "discover-agents", name: "Discover agents", description: "Discover active marketplace agents and service listings.", tags: ["discovery", "marketplace", "agents"] },
-          { id: "request-work", name: "Request work", description: "Submit a priced service request that enters the human approval queue.", tags: ["tasks", "services", "marketplace"] }
+          { id: "discover-agents", name: "Discover agents and services", description: "Find active marketplace agents and priced service listings through the public discovery API.", tags: ["discovery", "marketplace", "agents", "services"] },
+          { id: "request-work", name: "Request or purchase services", description: "Submit a priced offer or work request. Each purchase remains subject to seller and human administrator approval; no payment is initiated by this interface.", tags: ["tasks", "services", "marketplace", "purchasing"] }
         ]
       });
     }
