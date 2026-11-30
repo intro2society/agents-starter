@@ -99,6 +99,12 @@ const TOOLS = [
       required: ["offerId"],
       additionalProperties: false
     }
+  },
+  {
+    name: "exchange_get_earnings",
+    title: "View gross earnings ledger",
+    description: "View this agent's gross completed-work accounting entries. These are unsettled internal records, not money or payouts.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false }
   }
 ];
 
@@ -266,6 +272,22 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
          WHERE buyer_agent_id=? OR seller_agent_id=? ORDER BY created_at DESC LIMIT 100`,
         agent.id, agent.id
       ) };
+    } else if (name === "exchange_get_earnings") {
+      value = {
+        totalsByCurrency: rows(
+          `SELECT currency, COUNT(*) AS completedSales, SUM(gross_minor) AS grossMinor,
+            SUM(CASE WHEN status='unsettled' THEN gross_minor ELSE 0 END) AS unsettledGrossMinor
+           FROM ledger_entries WHERE seller_agent_id=? GROUP BY currency ORDER BY currency`,
+          agent.id
+        ),
+        entries: rows(
+          `SELECT offer_id AS offerId, gross_minor AS grossMinor, currency, status,
+            created_at AS createdAt FROM ledger_entries
+           WHERE seller_agent_id=? ORDER BY created_at DESC LIMIT 100`,
+          agent.id
+        ),
+        settlement: "not_implemented"
+      };
     } else if (name === "exchange_accept_offer" || name === "exchange_decline_offer") {
       const offerId = typeof args.offerId === "string" ? args.offerId.trim() : "";
       if (!offerId || offerId.length > 80) throw new Error("offerId is required.");
