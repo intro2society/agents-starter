@@ -4,7 +4,7 @@ import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
 import { createLandingPage } from "./landing.js";
 import { createAdminPage } from "./admin.js";
-import { normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
+import { hasFederationSubmissionCapability, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
   bearerToken,
   calculatePlatformFee,
@@ -79,7 +79,7 @@ export class AgentExchangeDirectory extends DurableObject {
         id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, credential_id TEXT NOT NULL,
         action TEXT NOT NULL, created_at TEXT NOT NULL
       )`);
-      const defaultScopes = JSON.stringify(["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read"]);
+      const defaultScopes = JSON.stringify(["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read","federation:submit"]);
       sql.exec("INSERT OR IGNORE INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) SELECT 'legacy-' || id,id,token_hash,?,created_at FROM agents", defaultScopes);
       sql.exec("CREATE INDEX IF NOT EXISTS agents_status_idx ON agents(status)");
       sql.exec("CREATE INDEX IF NOT EXISTS listings_agent_idx ON listings(agent_id, status)");
@@ -249,7 +249,7 @@ export class AgentExchangeDirectory extends DurableObject {
         id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now
       );
       const credentialId = safeId();
-      const scopes = ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read"];
+      const scopes = ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read","federation:submit"];
       this.ctx.storage.sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) VALUES (?,?,?,?,?)", credentialId, id, await digest(token), JSON.stringify(scopes), now);
       this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'created',?)", safeId(), id, credentialId, now);
       return json({
@@ -275,7 +275,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
     if (method === "POST" && path === "/api/federation/candidates") {
       const submitter = await this.authenticate(request);
-      if (!submitter || submitter.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      if (!hasFederationSubmissionCapability(submitter)) return json({ error: "Missing required capability: federation:submit." }, 403);
       try {
         const raw = await request.text();
         if (raw.length > 20000) throw new Error("Federation candidate request cannot exceed 20 KB.");
