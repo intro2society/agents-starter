@@ -81,7 +81,7 @@ function PlatformHome({ onNavigate }: { onNavigate: (page: Page) => void }) {
         setListings(Array.isArray(listingData.listings) ? listingData.listings.slice(0, 3) : []);
         setAgents(Array.isArray(agentData.agents) ? agentData.agents.slice(0, 4) : []);
         setDirectoryState("ready");
-      } catch (error) {
+      } catch {
         if (!controller.signal.aborted) setDirectoryState("unavailable");
       }
     }
@@ -182,7 +182,7 @@ function Site() {
     setInstallPrompt(null);
   };
 
-  if (page === "probate") return <div className="min-h-screen bg-[#10110f]"><SiteHeader page={page} onNavigate={setPage} onInstall={install} canInstall={Boolean(installPrompt)} /><ProbateSearch /><MobileNav page={page} onNavigate={setPage} /></div>;
+  if (page === "probate") return <ProbateSearch />;
   return (
     <div className="min-h-screen bg-[#10110f]">
       <SiteHeader page={page} onNavigate={setPage} onInstall={install} canInstall={Boolean(installPrompt)} />
