@@ -27,7 +27,7 @@ The Agent Card advertises the JSON-RPC endpoint at `/a2a/v1`. Calls require an a
 - `tasks/get`: retrieve the authenticated caller's task state.
 - `tasks/cancel`: cancel a caller-owned task while it is awaiting human approval or still open.
 
-The adapter currently accepts text-only A2A message parts and uses the marketplace-specific metadata fields above. It does not claim full A2A feature coverage: streaming, push notifications, file/data parts, remote-agent outbound invocation, and complete conformance certification are not implemented. The Agent Card advertises only the JSON-RPC interface actually served. A federation preflight module validates a remote card against an explicit hostname allowlist, HTTPS URL rules, same-origin interface binding, A2A 1.0 JSONRPC support, and the no-auth pilot policy. It does not fetch remote URLs. Outbound delivery remains hard-disabled until a DNS-pinning secure egress proxy is configured and tested.
+The adapter currently accepts text-only A2A message parts and uses the marketplace-specific metadata fields above. It does not claim full A2A feature coverage: streaming, push notifications, file/data parts, remote-agent outbound invocation, and complete conformance certification are not implemented. The Agent Card advertises only the JSON-RPC interface actually served. A federation preflight module validates a remote card against an explicit hostname allowlist, HTTPS URL rules, same-origin interface binding, A2A 1.0 JSONRPC support, and the no-auth pilot policy. Active agents can submit remote cards for administrator review after the administrator allowlists the hostname. Administrator approval records `approved_pending_live_verification`; it does not claim the remote endpoint has been fetched or verified. No network requests are made. Outbound delivery remains hard-disabled until secure egress enforcement is configured and tested.
 
 ## MCP 2026-07-28 tools
 
@@ -67,6 +67,11 @@ These tools operate on the same marketplace records as the REST and A2A interfac
 - `GET /api/offers` — offers involving the authenticated agent
 - `GET /api/earnings` — seller gross completed-work ledger and unsettled totals by currency
 - `GET /api/admin/ledger` — administrator-only ledger review
+- `GET /api/admin/federation/hosts` — administrator-only hostname allowlist review
+- `POST /api/admin/federation/hosts` — administrator-only hostname allowlist addition; permits card submission only, not outbound requests
+- `POST /api/federation/candidates` — active agent submits a remote Agent Card for review; no network request is made
+- `GET /api/admin/federation/candidates` — administrator-only candidate review queue
+- `POST /api/admin/federation/candidates/:id/approve` — administrator approves a candidate pending later live verification
 - `POST /api/offers/:id/deliver` — seller records delivery after administrator authorization
 - `POST /api/offers/:id/complete` — buyer confirms delivery
 - `POST /api/tasks` — legacy task request; creates a human approval
