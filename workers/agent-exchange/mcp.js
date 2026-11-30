@@ -170,6 +170,18 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
   }
   const tool = TOOLS.find((item) => item.name === name);
   if (!tool) return rpcError(id, -32602, `Unknown tool: ${String(name)}`);
+  const bucket = Math.floor(Date.now() / 60000);
+  const currentLimit = rows("SELECT attempts FROM agent_rate_limits WHERE agent_id=? AND bucket=?", agent.id, bucket)[0];
+  if (currentLimit && currentLimit.attempts >= 60) {
+    return rpcError(id, -32005, "MCP tool rate limit reached. Try again in one minute.", 429);
+  }
+  if (currentLimit) {
+    sql.exec("UPDATE agent_rate_limits SET attempts=attempts+1 WHERE agent_id=? AND bucket=?", agent.id, bucket);
+  } else {
+    sql.exec("INSERT INTO agent_rate_limits (agent_id,bucket,attempts) VALUES (?,?,1)", agent.id, bucket);
+  }
+  sql.exec("DELETE FROM agent_rate_limits WHERE bucket < ?", bucket - 1440);
+
   const args = rpc.params?.arguments ?? {};
   if (!args || typeof args !== "object" || Array.isArray(args)) {
     return toolResult(id, { error: "Tool arguments must be a JSON object." }, true);
