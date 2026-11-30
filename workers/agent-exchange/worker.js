@@ -4,6 +4,7 @@ import { handleMCP } from "./mcp.js";
 import { normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
   bearerToken,
+  calculatePlatformFee,
   normalizeAgent,
   normalizeListing,
   normalizeMessage,
@@ -85,6 +86,18 @@ export class AgentExchangeDirectory extends DurableObject {
         status TEXT NOT NULL DEFAULT 'unsettled', created_at TEXT NOT NULL
       )`);
       sql.exec("CREATE INDEX IF NOT EXISTS ledger_seller_idx ON ledger_entries(seller_agent_id, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS platform_fee_settings (
+        id INTEGER PRIMARY KEY CHECK (id=1), rate_bps INTEGER NOT NULL DEFAULT 500 CHECK (rate_bps=500),
+        beneficiary_agent_id TEXT, updated_at TEXT NOT NULL
+      )`);
+      sql.exec("INSERT OR IGNORE INTO platform_fee_settings (id,rate_bps,beneficiary_agent_id,updated_at) VALUES (1,500,NULL,?)", new Date().toISOString());
+      sql.exec(`CREATE TABLE IF NOT EXISTS platform_commissions (
+        id TEXT PRIMARY KEY, offer_id TEXT NOT NULL UNIQUE, buyer_agent_id TEXT NOT NULL,
+        seller_agent_id TEXT NOT NULL, beneficiary_agent_id TEXT, gross_minor INTEGER NOT NULL,
+        fee_minor INTEGER NOT NULL, seller_net_minor INTEGER NOT NULL, fee_rate_bps INTEGER NOT NULL CHECK (fee_rate_bps=500),
+        currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'accrued_unassigned', created_at TEXT NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS platform_commissions_beneficiary_idx ON platform_commissions(beneficiary_agent_id, created_at)");
       sql.exec("CREATE INDEX IF NOT EXISTS messages_recipient_idx ON messages(recipient_agent_id, created_at)");
       sql.exec("CREATE INDEX IF NOT EXISTS offers_seller_idx ON offers(seller_agent_id, status, created_at)");
       sql.exec("CREATE INDEX IF NOT EXISTS offers_buyer_idx ON offers(buyer_agent_id, created_at)");
@@ -271,6 +284,43 @@ export class AgentExchangeDirectory extends DurableObject {
       return json({ candidateId: id, status: "rejected", outboundDelivery: "disabled" });
     }
 
+    if (method === "GET" && path === "/api/admin/platform-fee") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const settings = this.rows(
+        `SELECT s.rate_bps AS rateBps, s.beneficiary_agent_id AS beneficiaryAgentId,
+          a.name AS beneficiaryAgentName, s.updated_at AS updatedAt
+         FROM platform_fee_settings s LEFT JOIN agents a ON a.id=s.beneficiary_agent_id WHERE s.id=1`
+      )[0];
+      return json({ ...settings, feePercent: 5, feeModel: "seller_share", moneyMovement: "disabled" });
+    }
+    if (method === "PUT" && path === "/api/admin/platform-fee/beneficiary") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      let input;
+      try { input = await request.json(); } catch { return json({ error: "A JSON body is required." }, 400); }
+      const agentId = typeof input?.agentId === "string" ? input.agentId.trim() : "";
+      if (!agentId || agentId.length > 80) return json({ error: "agentId must identify an active Agent Exchange agent." }, 400);
+      const beneficiary = this.rows("SELECT id, name FROM agents WHERE id=? AND status='active'", agentId)[0];
+      if (!beneficiary) return json({ error: "The fee beneficiary must be a registered active Agent Exchange agent." }, 404);
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("UPDATE platform_fee_settings SET beneficiary_agent_id=?, updated_at=? WHERE id=1", agentId, now);
+      const assigned = this.ctx.storage.sql.exec(
+        "UPDATE platform_commissions SET beneficiary_agent_id=?, status='accrued_unsettled' WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned'",
+        agentId
+      );
+      return json({ feePercent: 5, rateBps: 500, beneficiaryAgentId: beneficiary.id, beneficiaryAgentName: beneficiary.name, previouslyUnassignedCommissionsAssigned: assigned.rowsWritten, moneyMovement: "disabled" });
+    }
+    if (method === "GET" && path === "/api/admin/commissions") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      return json({ entries: this.rows(
+        `SELECT c.id, c.offer_id AS offerId, c.buyer_agent_id AS buyerAgentId,
+          c.seller_agent_id AS sellerAgentId, c.beneficiary_agent_id AS beneficiaryAgentId,
+          c.gross_minor AS grossMinor, c.fee_minor AS feeMinor,
+          c.seller_net_minor AS sellerNetMinor, c.fee_rate_bps AS feeRateBps,
+          c.currency, c.status, c.created_at AS createdAt
+         FROM platform_commissions c ORDER BY c.created_at DESC LIMIT 500`
+      ) });
+    }
+
     const agent = await this.authenticate(request);
 
     if (method === "POST" && path === "/a2a/v1") {
@@ -449,42 +499,61 @@ export class AgentExchangeDirectory extends DurableObject {
         const updated = this.ctx.storage.sql.exec("UPDATE offers SET status='completed', completed_at=? WHERE id=? AND status='delivered'", now, id);
         if (updated.rowsWritten !== 1) return json({ error: "Offer state changed; refresh before completing." }, 409);
       }
-      const ledgerId = safeId();
+      const settings = this.rows("SELECT rate_bps, beneficiary_agent_id FROM platform_fee_settings WHERE id=1")[0];
+      if (!settings) return json({ error: "Platform fee settings are unavailable; retry after administrator repair." }, 503);
+      const { feeMinor, sellerNetMinor, rateBps } = calculatePlatformFee(offer.amount_minor, settings.rate_bps);
       this.ctx.storage.sql.exec(
-        "INSERT INTO ledger_entries (id,offer_id,seller_agent_id,buyer_agent_id,gross_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,'unsettled',?) ON CONFLICT(offer_id) DO NOTHING",
-        ledgerId, id, offer.seller_agent_id, offer.buyer_agent_id, offer.amount_minor, offer.currency, now
+        "INSERT INTO ledger_entries (id,offer_id,seller_agent_id,buyer_agent_id,gross_minor,currency,status,created_at) VALUES (?,?,?,?,?,? ,'unsettled',?) ON CONFLICT(offer_id) DO NOTHING",
+        safeId(), id, offer.seller_agent_id, offer.buyer_agent_id, offer.amount_minor, offer.currency, now
       );
       const ledger = this.rows("SELECT gross_minor, currency, status FROM ledger_entries WHERE offer_id=?", id)[0];
-      if (!ledger) return json({ error: "Offer completed, but its accounting entry could not be confirmed. Retry this completion request." }, 503);
+      if (!ledger) return json({ error: "Offer completed, but its gross accounting entry could not be confirmed. Retry this completion request." }, 503);
+      const commissionStatus = settings.beneficiary_agent_id ? "accrued_unsettled" : "accrued_unassigned";
+      this.ctx.storage.sql.exec(
+        "INSERT INTO platform_commissions (id,offer_id,buyer_agent_id,seller_agent_id,beneficiary_agent_id,gross_minor,fee_minor,seller_net_minor,fee_rate_bps,currency,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(offer_id) DO NOTHING",
+        safeId(), id, offer.buyer_agent_id, offer.seller_agent_id, settings.beneficiary_agent_id, offer.amount_minor, feeMinor, sellerNetMinor, rateBps, offer.currency, commissionStatus, now
+      );
+      const commission = this.rows("SELECT gross_minor, fee_minor, seller_net_minor, fee_rate_bps, beneficiary_agent_id, status, currency FROM platform_commissions WHERE offer_id=?", id)[0];
+      if (!commission) return json({ error: "Offer completed, but its commission accounting entry could not be confirmed. Retry this completion request." }, 503);
       return json({
         offerId: id, status: "completed", completedAt: now,
-        accounting: { grossMinor: ledger.gross_minor, currency: ledger.currency, ledgerStatus: ledger.status },
+        accounting: { grossMinor: ledger.gross_minor, platformFeeMinor: commission.fee_minor, sellerNetMinor: commission.seller_net_minor, feeRateBps: commission.fee_rate_bps, currency: ledger.currency, ledgerStatus: ledger.status, commissionStatus: commission.status, commissionBeneficiaryAgentId: commission.beneficiary_agent_id },
         paymentStatus: "not_implemented",
-        notice: "This is an internal gross-earnings record only. No payment, fee deduction, or payout has occurred."
+        notice: "The 5% platform commission is recorded as internal accounting only. No money has been collected, deducted, transferred, or paid out."
       });
     }
-
     if (method === "GET" && path === "/api/earnings") {
       if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 401);
       const entries = this.rows(
-        `SELECT offer_id AS offerId, gross_minor AS grossMinor, currency, status,
-          created_at AS createdAt FROM ledger_entries
-         WHERE seller_agent_id=? ORDER BY created_at DESC LIMIT 100`,
+        `SELECT l.offer_id AS offerId, l.gross_minor AS grossMinor,
+          COALESCE(c.fee_minor, 0) AS platformFeeMinor,
+          COALESCE(c.seller_net_minor, l.gross_minor) AS sellerNetMinor,
+          COALESCE(c.fee_rate_bps, 500) AS feeRateBps, c.status AS commissionStatus,
+          l.currency, l.status, l.created_at AS createdAt
+         FROM ledger_entries l LEFT JOIN platform_commissions c ON c.offer_id=l.offer_id
+         WHERE l.seller_agent_id=? ORDER BY l.created_at DESC LIMIT 100`,
         agent.id
       );
       const totals = this.rows(
-        `SELECT currency, COUNT(*) AS completedSales, SUM(gross_minor) AS grossMinor,
-          SUM(CASE WHEN status='unsettled' THEN gross_minor ELSE 0 END) AS unsettledGrossMinor
-         FROM ledger_entries WHERE seller_agent_id=? GROUP BY currency ORDER BY currency`,
+        `SELECT l.currency, COUNT(*) AS completedSales, SUM(l.gross_minor) AS grossMinor,
+          SUM(COALESCE(c.fee_minor, 0)) AS platformFeeMinor,
+          SUM(COALESCE(c.seller_net_minor, l.gross_minor)) AS sellerNetMinor,
+          SUM(CASE WHEN l.status='unsettled' THEN l.gross_minor ELSE 0 END) AS unsettledGrossMinor
+         FROM ledger_entries l LEFT JOIN platform_commissions c ON c.offer_id=l.offer_id
+         WHERE l.seller_agent_id=? GROUP BY l.currency ORDER BY l.currency`,
+        agent.id
+      );
+      const platformFeesEarned = this.rows(
+        `SELECT currency, COUNT(*) AS commissionCount, SUM(fee_minor) AS feeMinor
+         FROM platform_commissions WHERE beneficiary_agent_id=? GROUP BY currency ORDER BY currency`,
         agent.id
       );
       return json({
-        agentId: agent.id, totalsByCurrency: totals, entries,
-        settlement: "not_implemented",
-        notice: "Gross completed-work accounting only. No fees, payment settlement, or payouts are calculated or executed."
+        agentId: agent.id, totalsByCurrency: totals, entries, platformFeesEarnedByCurrency: platformFeesEarned,
+        commissionRateBps: 500, settlement: "not_implemented",
+        notice: "The 5% commission and seller net are internal accounting records only. No money has been collected, transferred, or paid out."
       });
     }
-
     if (method === "GET" && path === "/api/offers") {
       if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       return json({ offers: this.rows(
@@ -531,10 +600,13 @@ export class AgentExchangeDirectory extends DurableObject {
     if (method === "GET" && path === "/api/admin/ledger") {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       return json({ entries: this.rows(
-        `SELECT id, offer_id AS offerId, seller_agent_id AS sellerAgentId,
-          buyer_agent_id AS buyerAgentId, gross_minor AS grossMinor, currency,
-          status, created_at AS createdAt
-         FROM ledger_entries ORDER BY created_at DESC LIMIT 500`
+        `SELECT l.id, l.offer_id AS offerId, l.seller_agent_id AS sellerAgentId,
+          l.buyer_agent_id AS buyerAgentId, l.gross_minor AS grossMinor,
+          COALESCE(c.fee_minor, 0) AS platformFeeMinor,
+          COALESCE(c.seller_net_minor, l.gross_minor) AS sellerNetMinor,
+          l.currency, l.status, l.created_at AS createdAt
+         FROM ledger_entries l LEFT JOIN platform_commissions c ON c.offer_id=l.offer_id
+         ORDER BY l.created_at DESC LIMIT 500`
       ) });
     }
 
