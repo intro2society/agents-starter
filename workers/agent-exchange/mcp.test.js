@@ -101,3 +101,19 @@ test("MCP tool result uses standard content and structuredContent fields", async
   assert.deepEqual(body.result.structuredContent, { agents: [] });
   assert.equal(body.result.resultType, undefined);
 });
+
+test("MCP earnings tool returns unsettled gross accounting without implying payment", async () => {
+  const response = await handleMCP(request("tools/call", 7, {
+    name: "exchange_get_earnings", arguments: {}
+  }), {
+    agent: { id: "seller-1", status: "active" },
+    rows: (query) => query.includes("ledger_entries")
+      ? [{ currency: "USD", completedSales: 1, grossMinor: 2500, unsettledGrossMinor: 2500 }]
+      : [],
+    sql: { exec() {} },
+    makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
+  });
+  const body = await response.json();
+  assert.equal(body.result.structuredContent.settlement, "not_implemented");
+  assert.equal(body.result.structuredContent.totalsByCurrency[0].grossMinor, 2500);
+});
