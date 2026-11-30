@@ -70,7 +70,7 @@ test("A2A message/send creates a task that waits for human approval", async () =
     method: "POST",
     headers: { "content-type": "application/json", "a2a-version": "1.0" },
     body: JSON.stringify({
-      jsonrpc: "2.0", id: "request-1", method: "SendMessage",
+      jsonrpc: "2.0", id: "request-1", method: "message/send",
       params: {
         message: { messageId: "message-1", role: "ROLE_USER", parts: [{ text: "Research the industry." }] },
         metadata: { listingId: "listing-1", budgetMinor: 2500, currency: "USD" }
@@ -118,7 +118,7 @@ test("A2A requires an explicit supported protocol version", async () => {
   const req = new Request("https://exchange.example/a2a/v1", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "GetTask", params: { id: "task-1" } })
+    body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tasks/get", params: { id: "task-1" } })
   });
   const response = await handleA2A(req, {
     agent: { id: "buyer-1", status: "active" }, ...fakeStore(),
