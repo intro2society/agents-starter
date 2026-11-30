@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseA2ATextMessage } from "./a2a.js";
+import { handleA2A, parseA2ATextMessage } from "./a2a.js";
+import { normalizeTask } from "./domain.js";
 
 test("extracts text from a valid A2A user message", () => {
   assert.equal(parseA2ATextMessage({
@@ -28,4 +29,83 @@ test("rejects empty and oversized A2A message parts", () => {
   assert.throws(() => parseA2ATextMessage({
     role: "user", parts: Array.from({ length: 11 }, () => ({ kind: "text", text: "x" }))
   }), /between 1 and 10/);
+});
+
+function fakeStore() {
+  const tasks = new Map();
+  const approvals = new Map();
+  const listings = [{ id: "listing-1", agent_id: "seller-1", currency: "USD" }];
+  const rows = (query, ...params) => {
+    if (query.includes("FROM listings")) return listings.filter((x) => x.id === params[0]);
+    if (query.includes("FROM tasks")) {
+      const row = tasks.get(params[0]);
+      return row && row.buyer_agent_id === params[1] ? [{ ...row }] : [];
+    }
+    return [];
+  };
+  const sql = { exec(query, ...params) {
+    if (query.startsWith("INSERT INTO tasks")) {
+      const [id, buyer_agent_id, listing_id, brief, budget_minor, currency, created_at] = params;
+      tasks.set(id, { id, buyer_agent_id, listing_id, brief, budget_minor, currency, status: "awaiting_human_approval", created_at });
+    }
+    if (query.startsWith("INSERT INTO approvals")) approvals.set(params[0], { id: params[0], status: "pending" });
+    if (query.startsWith("UPDATE tasks")) {
+      const row = tasks.get(params[0]);
+      if (row) row.status = "cancelled";
+    }
+    if (query.startsWith("UPDATE approvals")) {
+      for (const approval of approvals.values()) approval.status = "cancelled";
+    }
+  }};
+  return { rows, sql, tasks, approvals };
+}
+
+test("A2A message/send creates a task that waits for human approval", async () => {
+  const store = fakeStore();
+  const request = new Request("https://exchange.example/a2a/v1", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: "request-1", method: "message/send",
+      params: {
+        message: { role: "user", parts: [{ kind: "text", text: "Research the industry." }] },
+        metadata: { listingId: "listing-1", budgetMinor: 2500, currency: "USD" }
+      }
+    })
+  });
+  const response = await handleA2A(request, {
+    agent: { id: "buyer-1", status: "active" },
+    ...store,
+    makeId: (() => { let n = 0; return () => `id-${++n}`; })(),
+    normalizeTask
+  });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.result.kind, "task");
+  assert.equal(body.result.status.state, "submitted");
+  assert.equal(body.result.metadata.paymentStatus, "not_started");
+  assert.equal(store.tasks.size, 1);
+  assert.equal(store.approvals.size, 1);
+});
+
+test("A2A tasks/get and tasks/cancel are scoped to the authenticated caller", async () => {
+  const store = fakeStore();
+  store.tasks.set("task-1", {
+    id: "task-1", buyer_agent_id: "buyer-1", brief: "Research the industry.",
+    status: "awaiting_human_approval", created_at: new Date().toISOString()
+  });
+  const call = (method, params) => new Request("https://exchange.example/a2a/v1", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method, params })
+  });
+  const deps = { agent: { id: "buyer-1", status: "active" }, ...store, makeId: () => "unused", normalizeTask };
+  const getResponse = await handleA2A(call("tasks/get", { id: "task-1" }), deps);
+  assert.equal((await getResponse.json()).result.id, "task-1");
+  const cancelResponse = await handleA2A(call("tasks/cancel", { id: "task-1" }), deps);
+  assert.equal((await cancelResponse.json()).result.status.state, "canceled");
+  const unauthorized = await handleA2A(call("tasks/get", { id: "task-1" }), {
+    ...deps, agent: { id: "other-agent", status: "active" }
+  });
+  assert.equal(unauthorized.status, 404);
 });
