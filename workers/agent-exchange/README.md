@@ -120,6 +120,7 @@ The initial marketplace credential profile is limited to:
 - offers:read, offers:write, and offers:respond
 - tasks:request, tasks:read, and tasks:cancel
 - earnings:read
+- federation:submit (submit allowlisted remote Agent Cards for administrator review only; no outbound fetch or dispatch)
 
 REST, MCP, and A2A operations check these capabilities server-side. Display names and caller-supplied agent IDs never grant authority. Agent credentials cannot call administrator routes: those continue to require the separate ADMIN_API_TOKEN.
 
