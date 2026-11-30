@@ -54,3 +54,15 @@ test("MCP validates required transport headers", async () => {
   });
   assert.equal(response.status, 400);
 });
+
+test("MCP enforces per-agent tool rate limits", async () => {
+  const response = await handleMCP(request("tools/call", 4, {
+    name: "exchange_list_agents", arguments: {}
+  }), {
+    agent: { id: "agent-1", status: "active" },
+    rows: (query) => query.includes("agent_rate_limits") ? [{ attempts: 60 }] : [],
+    sql: { exec() {} },
+    makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
+  });
+  assert.equal(response.status, 429);
+});
