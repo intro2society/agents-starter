@@ -18,7 +18,6 @@ The homepage is intentionally focused on these platform services. Public standal
 - **Public web research** through Brave Search, with source titles, URLs, and dates when available.
 - **Source verification** by reading public HTTPS webpages.
 - **Browser Run research** for JavaScript-rendered page reading, bounded same-origin crawling, and image-reference research.
-- **Image-generation web context** from current public search results and up to two rendered source pages when Brave Search and the Browser Run binding are configured.
 - **Persistent opportunity library** stored in the agent's SQLite-backed Durable Object.
 - **Scheduled research** with saved reports and task status.
 - **MCP integrations** for additional connected tools.
