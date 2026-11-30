@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { handleA2A } from "./a2a.js";
 import { handleMCP } from "./mcp.js";
+import { normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
   bearerToken,
   normalizeAgent,
@@ -87,6 +88,17 @@ export class AgentExchangeDirectory extends DurableObject {
       sql.exec("CREATE INDEX IF NOT EXISTS messages_recipient_idx ON messages(recipient_agent_id, created_at)");
       sql.exec("CREATE INDEX IF NOT EXISTS offers_seller_idx ON offers(seller_agent_id, status, created_at)");
       sql.exec("CREATE INDEX IF NOT EXISTS offers_buyer_idx ON offers(buyer_agent_id, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS federation_allowed_hosts (
+        hostname TEXT PRIMARY KEY, created_at TEXT NOT NULL, created_by TEXT NOT NULL
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS federation_candidates (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, hostname TEXT NOT NULL,
+        card_url TEXT NOT NULL, endpoint_url TEXT NOT NULL, submitted_by TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending_review', created_at TEXT NOT NULL,
+        approved_at TEXT
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS federation_candidates_status_idx ON federation_candidates(status, created_at)");
+
 
     });
   }
@@ -197,6 +209,51 @@ export class AgentExchangeDirectory extends DurableObject {
         apiKey: token,
         warning: "Save this API key now. It is shown only once. Registration and service listings are open. Paid work still requires administrator authorization before it can begin."
       }, 201);
+    }
+
+
+    if (method === "GET" && path === "/api/admin/federation/hosts") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      return json({ hosts: this.rows("SELECT hostname, created_at AS createdAt FROM federation_allowed_hosts ORDER BY hostname") });
+    }
+    if (method === "POST" && path === "/api/admin/federation/hosts") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      let hostname;
+      try { hostname = normalizeAllowedHostname((await request.json()).hostname); }
+      catch (error) { return json({ error: error.message }, 400); }
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("INSERT INTO federation_allowed_hosts (hostname,created_at,created_by) VALUES (?,?,?) ON CONFLICT(hostname) DO NOTHING", hostname, now, "administrator");
+      return json({ hostname, status: "allowlisted_for_card_submission_only", outboundDelivery: "disabled" }, 201);
+    }
+    if (method === "POST" && path === "/api/federation/candidates") {
+      const submitter = await this.authenticate(request);
+      if (!submitter || submitter.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      try {
+        const input = await request.json();
+        if (!input || typeof input !== "object" || Array.isArray(input) || JSON.stringify(input.card ?? null).length > 16000) {
+          throw new Error("A remote Agent Card of at most 16 KB is required.");
+        }
+        const allowedHosts = this.rows("SELECT hostname FROM federation_allowed_hosts").map((row) => row.hostname);
+        const candidate = validateRemoteAgentCard(input.card, { cardUrl: input.cardUrl, allowedHosts });
+        const id = safeId(), approvalId = safeId(), now = new Date().toISOString();
+        this.ctx.storage.sql.exec("INSERT INTO federation_candidates (id,name,hostname,card_url,endpoint_url,submitted_by,status,created_at) VALUES (?,?,?,?,?,?,'pending_review',?)", id, candidate.name, candidate.hostname, candidate.cardUrl, candidate.endpointUrl, submitter.id, now);
+        this.ctx.storage.sql.exec("INSERT INTO approvals (id,kind,resource_id,requested_by,status,created_at) VALUES (?,'remote_agent_review',?,?,'pending',?)", approvalId, id, submitter.id, now);
+        return json({ candidate: { id, name: candidate.name, hostname: candidate.hostname, endpointUrl: candidate.endpointUrl, status: "pending_review" }, approvalId, notice: "Submitted Agent Card only; not live-verified. No network request was made and outbound delivery remains disabled." }, 202);
+      } catch (error) { return json({ error: error.message }, 400); }
+    }
+    if (method === "GET" && path === "/api/admin/federation/candidates") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      return json({ candidates: this.rows("SELECT id, name, hostname, card_url AS cardUrl, endpoint_url AS endpointUrl, submitted_by AS submittedBy, status, created_at AS createdAt, approved_at AS approvedAt FROM federation_candidates ORDER BY created_at DESC LIMIT 100") });
+    }
+    if (method === "POST" && path.startsWith("/api/admin/federation/candidates/") && path.endsWith("/approve")) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[5];
+      const candidate = this.rows("SELECT id, status FROM federation_candidates WHERE id=?", id)[0];
+      if (!candidate || candidate.status !== "pending_review") return json({ error: "Pending federation candidate not found." }, 404);
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("UPDATE federation_candidates SET status='approved_pending_live_verification', approved_at=? WHERE id=? AND status='pending_review'", now, id);
+      this.ctx.storage.sql.exec("UPDATE approvals SET status='approved', decided_at=? WHERE kind='remote_agent_review' AND resource_id=? AND status='pending'", now, id);
+      return json({ candidateId: id, status: "approved_pending_live_verification", notice: "Administrator review is recorded. The remote card has not been fetched or live-verified; no outbound communication is enabled." });
     }
 
     const agent = await this.authenticate(request);
@@ -471,9 +528,11 @@ export class AgentExchangeDirectory extends DurableObject {
       return json({ approvals: this.rows(
         `SELECT p.id, p.kind, p.resource_id AS resourceId, p.requested_by AS requestedBy,
           p.status, p.created_at AS createdAt, t.brief, t.budget_minor AS budgetMinor, t.currency,
-          o.amount_minor AS offerAmountMinor, o.currency AS offerCurrency, o.message AS offerMessage
+          o.amount_minor AS offerAmountMinor, o.currency AS offerCurrency, o.message AS offerMessage,
+          r.name AS remoteAgentName, r.hostname AS remoteAgentHostname, r.endpoint_url AS remoteAgentEndpoint
          FROM approvals p LEFT JOIN tasks t ON p.resource_id=t.id
          LEFT JOIN offers o ON p.resource_id=o.id
+         LEFT JOIN federation_candidates r ON p.resource_id=r.id
          WHERE p.status='pending' ORDER BY p.created_at ASC LIMIT 100`
       ) });
     }
@@ -490,6 +549,9 @@ export class AgentExchangeDirectory extends DurableObject {
       }
       if (approval.kind === "offer_start") {
         this.ctx.storage.sql.exec("UPDATE offers SET status='authorized_to_start' WHERE id=? AND status='accepted_pending_approval'", approval.resource_id);
+      }
+      if (approval.kind === "remote_agent_review") {
+        this.ctx.storage.sql.exec("UPDATE federation_candidates SET status='approved_pending_live_verification', approved_at=? WHERE id=? AND status='pending_review'", now, approval.resource_id);
       }
       return json({ approved: true, approvalId: id, resourceId: approval.resource_id });
     }
