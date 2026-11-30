@@ -1,0 +1,53 @@
+name: Self-improving fixer
+
+on:
+  schedule:
+    - cron: "0 6 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: self-improving-fixer
+  cancel-in-progress: false
+
+jobs:
+  fixer:
+    name: Find fixes and research improvements
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check for Copilot credential
+        id: credentials
+        env:
+          TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::COPILOT_GITHUB_TOKEN is not configured; skipping."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.credentials.outputs.available == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.credentials.outputs.available == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies and Copilot CLI
+        if: steps.credentials.outputs.available == 'true'
+        run: |
+          npm ci
+          npm install -g @github/copilot
+      - name: Run self-improving-fixer agent
+        if: steps.credentials.outputs.available == 'true'
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          copilot --agent self-improving-fixer --allow-all-tools --no-ask-user \
+            -p "Run your fix loop and research loop now. Open at most 3 pull requests or issues in this run."

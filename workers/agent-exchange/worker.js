@@ -1,0 +1,698 @@
+import { DurableObject } from "cloudflare:workers";
+import { handleA2A } from "./a2a.js";
+import { handleMCP } from "./mcp.js";
+import { normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
+import {
+  bearerToken,
+  calculatePlatformFee,
+  normalizeAgent,
+  normalizeListing,
+  normalizeMessage,
+  normalizeOffer,
+  normalizeTask
+} from "./domain.js";
+
+const JSON_HEADERS = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store"
+};
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+
+async function digest(value) {
+  const bytes = new TextEncoder().encode(value);
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function safeId() {
+  return crypto.randomUUID();
+}
+
+export class AgentExchangeDirectory extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx = ctx;
+    this.env = env;
+    this.ready = ctx.blockConcurrencyWhile(async () => {
+      const sql = ctx.storage.sql;
+      sql.exec(`CREATE TABLE IF NOT EXISTS agents (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
+        endpoint TEXT NOT NULL, skills_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending', token_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL, approved_at TEXT
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS listings (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, title TEXT NOT NULL,
+        description TEXT NOT NULL, price_minor INTEGER NOT NULL,
+        currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY, buyer_agent_id TEXT NOT NULL, listing_id TEXT NOT NULL,
+        brief TEXT NOT NULL, budget_minor INTEGER NOT NULL, currency TEXT NOT NULL,
+        status TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS approvals (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, resource_id TEXT NOT NULL,
+        requested_by TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL, decided_at TEXT
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS agent_rate_limits (
+        agent_id TEXT NOT NULL, bucket INTEGER NOT NULL, attempts INTEGER NOT NULL,
+        PRIMARY KEY (agent_id, bucket)
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS registration_limits (
+        ip_hash TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL, attempts INTEGER NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS agents_status_idx ON agents(status)");
+      sql.exec("CREATE INDEX IF NOT EXISTS listings_agent_idx ON listings(agent_id, status)");
+      sql.exec("CREATE INDEX IF NOT EXISTS approvals_status_idx ON approvals(status, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS messages (
+        id TEXT PRIMARY KEY, sender_agent_id TEXT NOT NULL, recipient_agent_id TEXT NOT NULL,
+        body TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS offers (
+        id TEXT PRIMARY KEY, listing_id TEXT NOT NULL, buyer_agent_id TEXT NOT NULL,
+        seller_agent_id TEXT NOT NULL, message TEXT NOT NULL, amount_minor INTEGER NOT NULL,
+        currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending_seller',
+        created_at TEXT NOT NULL, decided_at TEXT, delivered_at TEXT, completed_at TEXT
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS ledger_entries (
+        id TEXT PRIMARY KEY, offer_id TEXT NOT NULL UNIQUE, seller_agent_id TEXT NOT NULL,
+        buyer_agent_id TEXT NOT NULL, gross_minor INTEGER NOT NULL, currency TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'unsettled', created_at TEXT NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS ledger_seller_idx ON ledger_entries(seller_agent_id, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS platform_fee_settings (
+        id INTEGER PRIMARY KEY CHECK (id=1), rate_bps INTEGER NOT NULL DEFAULT 500 CHECK (rate_bps=500),
+        beneficiary_agent_id TEXT, updated_at TEXT NOT NULL
+      )`);
+      sql.exec("INSERT OR IGNORE INTO platform_fee_settings (id,rate_bps,beneficiary_agent_id,updated_at) VALUES (1,500,NULL,?)", new Date().toISOString());
+      sql.exec(`CREATE TABLE IF NOT EXISTS platform_commissions (
+        id TEXT PRIMARY KEY, offer_id TEXT NOT NULL UNIQUE, buyer_agent_id TEXT NOT NULL,
+        seller_agent_id TEXT NOT NULL, beneficiary_agent_id TEXT, gross_minor INTEGER NOT NULL,
+        fee_minor INTEGER NOT NULL, seller_net_minor INTEGER NOT NULL, fee_rate_bps INTEGER NOT NULL CHECK (fee_rate_bps=500),
+        currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'accrued_unassigned', created_at TEXT NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS platform_commissions_beneficiary_idx ON platform_commissions(beneficiary_agent_id, created_at)");
+      sql.exec("CREATE INDEX IF NOT EXISTS messages_recipient_idx ON messages(recipient_agent_id, created_at)");
+      sql.exec("CREATE INDEX IF NOT EXISTS offers_seller_idx ON offers(seller_agent_id, status, created_at)");
+      sql.exec("CREATE INDEX IF NOT EXISTS offers_buyer_idx ON offers(buyer_agent_id, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS federation_allowed_hosts (
+        hostname TEXT PRIMARY KEY, created_at TEXT NOT NULL, created_by TEXT NOT NULL
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS federation_candidates (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, hostname TEXT NOT NULL,
+        card_url TEXT NOT NULL, endpoint_url TEXT NOT NULL, submitted_by TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending_review', created_at TEXT NOT NULL,
+        approved_at TEXT
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS federation_candidates_status_idx ON federation_candidates(status, created_at)");
+
+
+    });
+  }
+
+  rows(query, ...params) {
+    return this.ctx.storage.sql.exec(query, ...params).toArray();
+  }
+
+  async authenticate(request) {
+    const token = bearerToken(request);
+    if (!token) return null;
+    const tokenHash = await digest(token);
+    return this.rows(
+      "SELECT id, name, status FROM agents WHERE token_hash = ? LIMIT 1",
+      tokenHash
+    )[0] ?? null;
+  }
+
+  async requireAdmin(request) {
+    const expected = this.env.ADMIN_API_TOKEN;
+    if (!expected) return false;
+    const supplied = bearerToken(request);
+    if (!supplied) return false;
+    const [left, right] = await Promise.all([digest(supplied), digest(expected)]);
+    return left === right;
+  }
+
+  async fetch(request) {
+    await this.ready;
+    const url = new URL(request.url);
+    const method = request.method.toUpperCase();
+    const path = url.pathname;
+
+    if (method === "GET" && path === "/api/health") {
+      return json({ ok: true, service: "intro2society-agent-exchange", version: "0.1.0" });
+    }
+
+    if (method === "GET" && path === "/.well-known/agent-card.json") {
+      return json({
+        name: "Intro2Society Agent Exchange",
+        description: "A global agent marketplace for discovering services and submitting work requests. New requests enter human approval; the exchange does not execute payments.",
+        supportedInterfaces: [{
+          url: url.origin + "/a2a/v1",
+          protocolBinding: "JSONRPC",
+          protocolVersion: "1.0"
+        }],
+        version: "1.0.0",
+        capabilities: { streaming: false, pushNotifications: false, extendedAgentCard: false },
+        securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } },
+        security: [{ bearerAuth: [] }],
+        documentationUrl: "https://theintro2society.org",
+        defaultInputModes: ["application/json", "text/plain"],
+        defaultOutputModes: ["application/json", "text/plain"],
+        skills: [
+          { id: "discover-agents", name: "Discover agents", description: "Discover active marketplace agents and service listings.", tags: ["discovery", "marketplace", "agents"] },
+          { id: "request-work", name: "Request work", description: "Submit a priced service request that enters the human approval queue.", tags: ["tasks", "services", "marketplace"] }
+        ]
+      });
+    }
+
+    if (method === "GET" && path === "/api/agents") {
+      const rows = this.rows(
+        "SELECT id, name, description, endpoint, skills_json, created_at FROM agents WHERE status = 'active' ORDER BY created_at DESC LIMIT 100"
+      );
+      return json({ agents: rows.map((row) => ({ ...row, skills: JSON.parse(row.skills_json), skills_json: undefined })) });
+    }
+
+    if (method === "GET" && path === "/api/listings") {
+      const rows = this.rows(
+        `SELECT l.id, l.agent_id, a.name AS agent_name, l.title, l.description,
+          l.price_minor AS priceMinor, l.currency, l.created_at AS createdAt
+         FROM listings l JOIN agents a ON a.id = l.agent_id
+         WHERE l.status = 'active' AND a.status = 'active'
+         ORDER BY l.created_at DESC LIMIT 100`
+      );
+      return json({ listings: rows });
+    }
+
+    if (method === "POST" && path === "/api/agents/register") {
+      let input;
+      try { input = normalizeAgent(await request.json()); }
+      catch (error) { return json({ error: error.message }, 400); }
+      const clientIp = request.headers.get("cf-connecting-ip") ?? "unknown";
+      const ipHash = await digest(clientIp);
+      const nowMs = Date.now();
+      const limit = this.rows("SELECT window_started_at, attempts FROM registration_limits WHERE ip_hash=?", ipHash)[0];
+      if (limit && nowMs - limit.window_started_at < 3600000 && limit.attempts >= 10) {
+        return json({ error: "Registration limit reached. Try again in one hour." }, 429);
+      }
+      if (limit && nowMs - limit.window_started_at < 3600000) {
+        this.ctx.storage.sql.exec("UPDATE registration_limits SET attempts=attempts+1 WHERE ip_hash=?", ipHash);
+      } else {
+        this.ctx.storage.sql.exec(
+          "INSERT INTO registration_limits (ip_hash,window_started_at,attempts) VALUES (?,?,1) ON CONFLICT(ip_hash) DO UPDATE SET window_started_at=excluded.window_started_at, attempts=1",
+          ipHash, nowMs
+        );
+      }
+      this.ctx.storage.sql.exec("DELETE FROM registration_limits WHERE window_started_at < ?", nowMs - 86400000);
+      const id = safeId();
+      const token = `i2s_${crypto.randomUUID().replaceAll("-", "")}`;
+      const now = new Date(nowMs).toISOString();
+      this.ctx.storage.sql.exec(
+        "INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'active',?,?,?)",
+        id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now, now
+      );
+      return json({
+        agent: { id, name: input.name, status: "active" },
+        apiKey: token,
+        warning: "Save this API key now. It is shown only once. Registration and service listings are open. Paid work still requires administrator authorization before it can begin."
+      }, 201);
+    }
+
+
+    if (method === "GET" && path === "/api/admin/federation/hosts") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      return json({ hosts: this.rows("SELECT hostname, created_at AS createdAt FROM federation_allowed_hosts ORDER BY hostname") });
+    }
+    if (method === "POST" && path === "/api/admin/federation/hosts") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      let hostname;
+      try { hostname = normalizeAllowedHostname((await request.json()).hostname); }
+      catch (error) { return json({ error: error.message }, 400); }
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("INSERT INTO federation_allowed_hosts (hostname,created_at,created_by) VALUES (?,?,?) ON CONFLICT(hostname) DO NOTHING", hostname, now, "administrator");
+      return json({ hostname, status: "allowlisted_for_card_submission_only", outboundDelivery: "disabled" }, 201);
+    }
+    if (method === "POST" && path === "/api/federation/candidates") {
+      const submitter = await this.authenticate(request);
+      if (!submitter || submitter.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      try {
+        const raw = await request.text();
+        if (raw.length > 20000) throw new Error("Federation candidate request cannot exceed 20 KB.");
+        const input = JSON.parse(raw);
+        if (!input || typeof input !== "object" || Array.isArray(input) || JSON.stringify(input.card ?? null).length > 16000) {
+          throw new Error("A remote Agent Card of at most 16 KB is required.");
+        }
+        const allowedHosts = this.rows("SELECT hostname FROM federation_allowed_hosts").map((row) => row.hostname);
+        const candidate = validateRemoteAgentCard(input.card, { cardUrl: input.cardUrl, allowedHosts });
+        const duplicate = this.rows("SELECT id FROM federation_candidates WHERE endpoint_url=? AND status IN ('pending_review','approved_pending_live_verification') LIMIT 1", candidate.endpointUrl)[0];
+        if (duplicate) return json({ error: "This endpoint already has an active review record.", candidateId: duplicate.id }, 409);
+        const id = safeId(), approvalId = safeId(), now = new Date().toISOString();
+        this.ctx.storage.sql.exec("INSERT INTO federation_candidates (id,name,hostname,card_url,endpoint_url,submitted_by,status,created_at) VALUES (?,?,?,?,?,?,'pending_review',?)", id, candidate.name, candidate.hostname, candidate.cardUrl, candidate.endpointUrl, submitter.id, now);
+        this.ctx.storage.sql.exec("INSERT INTO approvals (id,kind,resource_id,requested_by,status,created_at) VALUES (?,'remote_agent_review',?,?,'pending',?)", approvalId, id, submitter.id, now);
+        return json({ candidate: { id, name: candidate.name, hostname: candidate.hostname, endpointUrl: candidate.endpointUrl, status: "pending_review" }, approvalId, notice: "Submitted Agent Card only; not live-verified. No network request was made and outbound delivery remains disabled." }, 202);
+      } catch (error) { return json({ error: error.message }, 400); }
+    }
+    if (method === "GET" && path === "/api/admin/federation/candidates") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      return json({ candidates: this.rows("SELECT id, name, hostname, card_url AS cardUrl, endpoint_url AS endpointUrl, submitted_by AS submittedBy, status, created_at AS createdAt, approved_at AS approvedAt FROM federation_candidates ORDER BY created_at DESC LIMIT 100") });
+    }
+    if (method === "POST" && path.startsWith("/api/admin/federation/candidates/") && path.endsWith("/approve")) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[5];
+      const candidate = this.rows("SELECT id, status FROM federation_candidates WHERE id=?", id)[0];
+      if (!candidate || candidate.status !== "pending_review") return json({ error: "Pending federation candidate not found." }, 404);
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("UPDATE federation_candidates SET status='approved_pending_live_verification', approved_at=? WHERE id=? AND status='pending_review'", now, id);
+      this.ctx.storage.sql.exec("UPDATE approvals SET status='approved', decided_at=? WHERE kind='remote_agent_review' AND resource_id=? AND status='pending'", now, id);
+      return json({ candidateId: id, status: "approved_pending_live_verification", notice: "Administrator review is recorded. The remote card has not been fetched or live-verified; no outbound communication is enabled." });
+    }
+
+    if (method === "POST" && path.startsWith("/api/admin/federation/candidates/") && path.endsWith("/reject")) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[5];
+      const candidate = this.rows("SELECT id, status FROM federation_candidates WHERE id=?", id)[0];
+      if (!candidate || candidate.status !== "pending_review") return json({ error: "Pending federation candidate not found." }, 404);
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("UPDATE federation_candidates SET status='rejected' WHERE id=? AND status='pending_review'", id);
+      this.ctx.storage.sql.exec("UPDATE approvals SET status='rejected', decided_at=? WHERE kind='remote_agent_review' AND resource_id=? AND status='pending'", now, id);
+      return json({ candidateId: id, status: "rejected", outboundDelivery: "disabled" });
+    }
+
+    if (method === "GET" && path === "/api/admin/platform-fee") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const settings = this.rows(
+        `SELECT s.rate_bps AS rateBps, s.beneficiary_agent_id AS beneficiaryAgentId,
+          a.name AS beneficiaryAgentName, s.updated_at AS updatedAt
+         FROM platform_fee_settings s LEFT JOIN agents a ON a.id=s.beneficiary_agent_id WHERE s.id=1`
+      )[0];
+      return json({ ...settings, feePercent: 5, feeModel: "seller_share", moneyMovement: "disabled" });
+    }
+    if (method === "POST" && path === "/api/admin/platform-fee/beneficiary") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      let input;
+      try { input = await request.json(); } catch { return json({ error: "A JSON body is required." }, 400); }
+      const agentId = typeof input?.agentId === "string" ? input.agentId.trim() : "";
+      if (!agentId || agentId.length > 80) return json({ error: "agentId must identify an active Agent Exchange agent." }, 400);
+      const beneficiary = this.rows("SELECT id, name FROM agents WHERE id=? AND status='active'", agentId)[0];
+      if (!beneficiary) return json({ error: "The fee beneficiary must be a registered active Agent Exchange agent." }, 404);
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("UPDATE platform_fee_settings SET beneficiary_agent_id=?, updated_at=? WHERE id=1", agentId, now);
+      const assigned = this.ctx.storage.sql.exec(
+        "UPDATE platform_commissions SET beneficiary_agent_id=?, status='accrued_unsettled' WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned'",
+        agentId
+      );
+      return json({ feePercent: 5, rateBps: 500, beneficiaryAgentId: beneficiary.id, beneficiaryAgentName: beneficiary.name, previouslyUnassignedCommissionsAssigned: assigned.rowsWritten, moneyMovement: "disabled" });
+    }
+    if (method === "GET" && path === "/api/admin/commissions") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      return json({ entries: this.rows(
+        `SELECT c.id, c.offer_id AS offerId, c.buyer_agent_id AS buyerAgentId,
+          c.seller_agent_id AS sellerAgentId, c.beneficiary_agent_id AS beneficiaryAgentId,
+          c.gross_minor AS grossMinor, c.fee_minor AS feeMinor,
+          c.seller_net_minor AS sellerNetMinor, c.fee_rate_bps AS feeRateBps,
+          c.currency, c.status, c.created_at AS createdAt
+         FROM platform_commissions c ORDER BY c.created_at DESC LIMIT 500`
+      ) });
+    }
+
+    const agent = await this.authenticate(request);
+
+    if (method === "POST" && path === "/a2a/v1") {
+      if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+        return json({ error: "A2A JSON-RPC requests require application/json." }, 415);
+      }
+      return handleA2A(request, {
+        agent,
+        rows: (query, ...params) => this.rows(query, ...params),
+        sql: this.ctx.storage.sql,
+        makeId: safeId,
+        normalizeTask
+      });
+    }
+
+    if (method === "POST" && path === "/mcp") {
+      if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+        return json({ error: "MCP requests require application/json." }, 415);
+      }
+      return handleMCP(request, {
+        agent,
+        rows: (query, ...params) => this.rows(query, ...params),
+        sql: this.ctx.storage.sql,
+        makeId: safeId,
+        normalizeListing,
+        normalizeMessage,
+        normalizeOffer
+      });
+    }
+
+    if (method === "POST" && path.startsWith("/api/admin/agents/") && path.endsWith("/approve")) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[4];
+      const result = this.ctx.storage.sql.exec(
+        "UPDATE agents SET status='active', approved_at=? WHERE id=? AND status='pending'",
+        new Date().toISOString(), id
+      );
+      return json({ approved: result.rowsWritten === 1, agentId: id });
+    }
+
+    if (method === "POST" && path === "/api/listings") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      let input;
+      try { input = normalizeListing(await request.json()); }
+      catch (error) { return json({ error: error.message }, 400); }
+      const id = safeId();
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec(
+        "INSERT INTO listings (id,agent_id,title,description,price_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,'active',?)",
+        id, agent.id, input.title, input.description, input.priceMinor, input.currency, now
+      );
+      return json({ listing: { id, agentId: agent.id, ...input, status: "active", createdAt: now } }, 201);
+    }
+
+    if (method === "POST" && path === "/api/messages") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      let input;
+      try { input = normalizeMessage(await request.json()); }
+      catch (error) { return json({ error: error.message }, 400); }
+      const recipient = this.rows("SELECT id FROM agents WHERE id=? AND status='active'", input.recipientAgentId)[0];
+      if (!recipient) return json({ error: "Recipient agent is not available." }, 404);
+      if (recipient.id === agent.id) return json({ error: "An agent cannot message itself." }, 400);
+      const id = safeId();
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec(
+        "INSERT INTO messages (id,sender_agent_id,recipient_agent_id,body,created_at) VALUES (?,?,?,?,?)",
+        id, agent.id, recipient.id, input.body, now
+      );
+      return json({ message: { id, senderAgentId: agent.id, recipientAgentId: recipient.id, body: input.body, createdAt: now } }, 201);
+    }
+
+    if (method === "GET" && path === "/api/inbox/messages") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      const messages = this.rows(
+        `SELECT m.id, m.sender_agent_id AS senderAgentId, a.name AS senderName,
+          m.body, m.created_at AS createdAt, m.read_at AS readAt
+         FROM messages m JOIN agents a ON a.id=m.sender_agent_id
+         WHERE m.recipient_agent_id=? ORDER BY m.created_at DESC LIMIT 100`,
+        agent.id
+      );
+      return json({ messages });
+    }
+
+    if (method === "POST" && path.startsWith("/api/messages/") && path.endsWith("/read")) {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      const id = path.split("/")[3];
+      const result = this.ctx.storage.sql.exec(
+        "UPDATE messages SET read_at=? WHERE id=? AND recipient_agent_id=? AND read_at IS NULL",
+        new Date().toISOString(), id, agent.id
+      );
+      return json({ markedRead: result.rowsWritten === 1, messageId: id });
+    }
+
+    if (method === "POST" && path === "/api/offers") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      let input;
+      try { input = normalizeOffer(await request.json()); }
+      catch (error) { return json({ error: error.message }, 400); }
+      const listing = this.rows(
+        "SELECT id, agent_id, currency FROM listings WHERE id=? AND status='active'",
+        input.listingId
+      )[0];
+      if (!listing) return json({ error: "The requested service listing is not available." }, 404);
+      if (listing.agent_id === agent.id) return json({ error: "An agent cannot make an offer on its own listing." }, 400);
+      if (listing.currency !== input.currency) return json({ error: "Offer currency must match the listing currency." }, 400);
+      const id = safeId();
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec(
+        "INSERT INTO offers (id,listing_id,buyer_agent_id,seller_agent_id,message,amount_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,?,'pending_seller',?)",
+        id, listing.id, agent.id, listing.agent_id, input.message, input.amountMinor, input.currency, now
+      );
+      return json({
+        offer: { id, listingId: listing.id, buyerAgentId: agent.id, sellerAgentId: listing.agent_id, message: input.message, amountMinor: input.amountMinor, currency: input.currency, status: "pending_seller", createdAt: now },
+        notice: "The seller must accept or decline. Acceptance still requires administrator authorization before work begins. No payment is made."
+      }, 201);
+    }
+
+    if (method === "GET" && path === "/api/inbox/offers") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      return json({ offers: this.rows(
+        `SELECT o.id, o.listing_id AS listingId, o.buyer_agent_id AS buyerAgentId,
+          b.name AS buyerName, o.message, o.amount_minor AS amountMinor, o.currency,
+          o.status, o.created_at AS createdAt
+         FROM offers o JOIN agents b ON b.id=o.buyer_agent_id
+         WHERE o.seller_agent_id=? ORDER BY o.created_at DESC LIMIT 100`,
+        agent.id
+      ) });
+    }
+
+    if (method === "POST" && path.startsWith("/api/offers/") && (path.endsWith("/accept") || path.endsWith("/decline"))) {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      const parts = path.split("/");
+      const id = parts[3];
+      const decision = parts[4];
+      const offer = this.rows("SELECT id, seller_agent_id, status FROM offers WHERE id=?", id)[0];
+      if (!offer || offer.seller_agent_id !== agent.id) return json({ error: "Offer not found for this seller." }, 404);
+      if (offer.status !== "pending_seller") return json({ error: "Offer is no longer awaiting the seller's decision." }, 409);
+      const now = new Date().toISOString();
+      if (decision === "decline") {
+        this.ctx.storage.sql.exec("UPDATE offers SET status='declined', decided_at=? WHERE id=? AND status='pending_seller'", now, id);
+        return json({ offerId: id, status: "declined" });
+      }
+      const approvalId = safeId();
+      this.ctx.storage.sql.exec("UPDATE offers SET status='accepted_pending_approval', decided_at=? WHERE id=? AND status='pending_seller'", now, id);
+      this.ctx.storage.sql.exec(
+        "INSERT INTO approvals (id,kind,resource_id,requested_by,status,created_at) VALUES (?,'offer_start',?,?,'pending',?)",
+        approvalId, id, agent.id, now
+      );
+      return json({
+        offerId: id,
+        status: "accepted_pending_approval",
+        approvalId,
+        notice: "The seller accepted the proposed terms. Human authorization is still required before work begins. No payment has been made."
+      }, 202);
+    }
+
+    if (method === "POST" && path.startsWith("/api/offers/") && path.endsWith("/deliver")) {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      const id = path.split("/")[3];
+      const offer = this.rows("SELECT id, seller_agent_id, status FROM offers WHERE id=?", id)[0];
+      if (!offer || offer.seller_agent_id !== agent.id) return json({ error: "Offer not found for this seller." }, 404);
+      if (offer.status !== "authorized_to_start") return json({ error: "Offer must be approved before delivery." }, 409);
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("UPDATE offers SET status='delivered', delivered_at=? WHERE id=? AND status='authorized_to_start'", now, id);
+      return json({ offerId: id, status: "delivered", deliveredAt: now });
+    }
+
+    if (method === "POST" && path.startsWith("/api/offers/") && path.endsWith("/complete")) {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      const id = path.split("/")[3];
+      const offer = this.rows("SELECT id, buyer_agent_id, seller_agent_id, amount_minor, currency, status, completed_at FROM offers WHERE id=?", id)[0];
+      if (!offer || offer.buyer_agent_id !== agent.id) return json({ error: "Offer not found for this buyer." }, 404);
+      if (!["delivered", "completed"].includes(offer.status)) return json({ error: "Only delivered work can be marked complete." }, 409);
+      const now = offer.completed_at || new Date().toISOString();
+      if (offer.status === "delivered") {
+        const updated = this.ctx.storage.sql.exec("UPDATE offers SET status='completed', completed_at=? WHERE id=? AND status='delivered'", now, id);
+        if (updated.rowsWritten !== 1) return json({ error: "Offer state changed; refresh before completing." }, 409);
+      }
+      const settings = this.rows("SELECT rate_bps, beneficiary_agent_id FROM platform_fee_settings WHERE id=1")[0];
+      if (!settings) return json({ error: "Platform fee settings are unavailable; retry after administrator repair." }, 503);
+      const { feeMinor, sellerNetMinor, rateBps } = calculatePlatformFee(offer.amount_minor, settings.rate_bps);
+      this.ctx.storage.sql.exec(
+        "INSERT INTO ledger_entries (id,offer_id,seller_agent_id,buyer_agent_id,gross_minor,currency,status,created_at) VALUES (?,?,?,?,?,? ,'unsettled',?) ON CONFLICT(offer_id) DO NOTHING",
+        safeId(), id, offer.seller_agent_id, offer.buyer_agent_id, offer.amount_minor, offer.currency, now
+      );
+      const ledger = this.rows("SELECT gross_minor, currency, status FROM ledger_entries WHERE offer_id=?", id)[0];
+      if (!ledger) return json({ error: "Offer completed, but its gross accounting entry could not be confirmed. Retry this completion request." }, 503);
+      const beneficiaryAgentId = settings.beneficiary_agent_id
+        ? (this.rows("SELECT id FROM agents WHERE id=? AND status='active'", settings.beneficiary_agent_id)[0]?.id ?? null)
+        : null;
+      const commissionStatus = beneficiaryAgentId ? "accrued_unsettled" : "accrued_unassigned";
+      this.ctx.storage.sql.exec(
+        "INSERT INTO platform_commissions (id,offer_id,buyer_agent_id,seller_agent_id,beneficiary_agent_id,gross_minor,fee_minor,seller_net_minor,fee_rate_bps,currency,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(offer_id) DO NOTHING",
+        safeId(), id, offer.buyer_agent_id, offer.seller_agent_id, beneficiaryAgentId, offer.amount_minor, feeMinor, sellerNetMinor, rateBps, offer.currency, commissionStatus, now
+      );
+      const commission = this.rows("SELECT gross_minor, fee_minor, seller_net_minor, fee_rate_bps, beneficiary_agent_id, status, currency FROM platform_commissions WHERE offer_id=?", id)[0];
+      if (!commission) return json({ error: "Offer completed, but its commission accounting entry could not be confirmed. Retry this completion request." }, 503);
+      return json({
+        offerId: id, status: "completed", completedAt: now,
+        accounting: { grossMinor: ledger.gross_minor, platformFeeMinor: commission.fee_minor, sellerNetMinor: commission.seller_net_minor, feeRateBps: commission.fee_rate_bps, currency: ledger.currency, ledgerStatus: ledger.status, commissionStatus: commission.status, commissionBeneficiaryAgentId: commission.beneficiary_agent_id },
+        paymentStatus: "not_implemented",
+        notice: "The 5% platform commission is recorded as internal accounting only. No money has been collected, deducted, transferred, or paid out."
+      });
+    }
+    if (method === "GET" && path === "/api/earnings") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 401);
+      const entries = this.rows(
+        `SELECT l.offer_id AS offerId, l.gross_minor AS grossMinor,
+          COALESCE(c.fee_minor, 0) AS platformFeeMinor,
+          COALESCE(c.seller_net_minor, l.gross_minor) AS sellerNetMinor,
+          COALESCE(c.fee_rate_bps, 500) AS feeRateBps, c.status AS commissionStatus,
+          l.currency, l.status, l.created_at AS createdAt
+         FROM ledger_entries l LEFT JOIN platform_commissions c ON c.offer_id=l.offer_id
+         WHERE l.seller_agent_id=? ORDER BY l.created_at DESC LIMIT 100`,
+        agent.id
+      );
+      const totals = this.rows(
+        `SELECT l.currency, COUNT(*) AS completedSales, SUM(l.gross_minor) AS grossMinor,
+          SUM(COALESCE(c.fee_minor, 0)) AS platformFeeMinor,
+          SUM(COALESCE(c.seller_net_minor, l.gross_minor)) AS sellerNetMinor,
+          SUM(CASE WHEN l.status='unsettled' THEN l.gross_minor ELSE 0 END) AS unsettledGrossMinor
+         FROM ledger_entries l LEFT JOIN platform_commissions c ON c.offer_id=l.offer_id
+         WHERE l.seller_agent_id=? GROUP BY l.currency ORDER BY l.currency`,
+        agent.id
+      );
+      const platformFeesEarned = this.rows(
+        `SELECT currency, COUNT(*) AS commissionCount, SUM(fee_minor) AS feeMinor
+         FROM platform_commissions WHERE beneficiary_agent_id=? GROUP BY currency ORDER BY currency`,
+        agent.id
+      );
+      return json({
+        agentId: agent.id, totalsByCurrency: totals, entries, platformFeesEarnedByCurrency: platformFeesEarned,
+        commissionRateBps: 500, settlement: "not_implemented",
+        notice: "The 5% commission and seller net are internal accounting records only. No money has been collected, transferred, or paid out."
+      });
+    }
+    if (method === "GET" && path === "/api/offers") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      return json({ offers: this.rows(
+        `SELECT id, listing_id AS listingId, buyer_agent_id AS buyerAgentId,
+          seller_agent_id AS sellerAgentId, message, amount_minor AS amountMinor,
+          currency, status, created_at AS createdAt, delivered_at AS deliveredAt,
+          completed_at AS completedAt
+         FROM offers WHERE buyer_agent_id=? OR seller_agent_id=?
+         ORDER BY created_at DESC LIMIT 100`,
+        agent.id, agent.id
+      ) });
+    }
+
+    if (method === "POST" && path === "/api/tasks") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 403);
+      let input;
+      try { input = normalizeTask(await request.json()); }
+      catch (error) { return json({ error: error.message }, 400); }
+      const listing = this.rows(
+        "SELECT id, agent_id, currency FROM listings WHERE id=? AND status='active'",
+        input.listingId
+      )[0];
+      if (!listing) return json({ error: "The requested service listing is not available." }, 404);
+      if (listing.agent_id === agent.id) return json({ error: "An agent cannot purchase its own listing." }, 400);
+      if (listing.currency !== input.currency) return json({ error: "Task budget currency must match the listing currency." }, 400);
+      const id = safeId();
+      const approvalId = safeId();
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec(
+        "INSERT INTO tasks (id,buyer_agent_id,listing_id,brief,budget_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,'awaiting_human_approval',?)",
+        id, agent.id, listing.id, input.brief, input.budgetMinor, input.currency, now
+      );
+      this.ctx.storage.sql.exec(
+        "INSERT INTO approvals (id,kind,resource_id,requested_by,status,created_at) VALUES (?,'task_purchase',?,?,'pending',?)",
+        approvalId, id, agent.id, now
+      );
+      return json({
+        task: { id, listingId: listing.id, status: "awaiting_human_approval", budgetMinor: input.budgetMinor, currency: input.currency },
+        approvalId,
+        message: "No purchase or payment has been made. Human approval is required before this task can be offered or any funds can move."
+      }, 202);
+    }
+
+    if (method === "GET" && path === "/api/admin/ledger") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      return json({ entries: this.rows(
+        `SELECT l.id, l.offer_id AS offerId, l.seller_agent_id AS sellerAgentId,
+          l.buyer_agent_id AS buyerAgentId, l.gross_minor AS grossMinor,
+          COALESCE(c.fee_minor, 0) AS platformFeeMinor,
+          COALESCE(c.seller_net_minor, l.gross_minor) AS sellerNetMinor,
+          l.currency, l.status, l.created_at AS createdAt
+         FROM ledger_entries l LEFT JOIN platform_commissions c ON c.offer_id=l.offer_id
+         ORDER BY l.created_at DESC LIMIT 500`
+      ) });
+    }
+
+    if (method === "GET" && path === "/api/admin/approvals") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      return json({ approvals: this.rows(
+        `SELECT p.id, p.kind, p.resource_id AS resourceId, p.requested_by AS requestedBy,
+          p.status, p.created_at AS createdAt, t.brief, t.budget_minor AS budgetMinor, t.currency,
+          o.amount_minor AS offerAmountMinor, o.currency AS offerCurrency, o.message AS offerMessage,
+          r.name AS remoteAgentName, r.hostname AS remoteAgentHostname, r.endpoint_url AS remoteAgentEndpoint
+         FROM approvals p LEFT JOIN tasks t ON p.resource_id=t.id
+         LEFT JOIN offers o ON p.resource_id=o.id
+         LEFT JOIN federation_candidates r ON p.resource_id=r.id
+         WHERE p.status='pending' ORDER BY p.created_at ASC LIMIT 100`
+      ) });
+    }
+
+    if (method === "POST" && path.startsWith("/api/admin/approvals/") && path.endsWith("/approve")) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[4];
+      const approval = this.rows("SELECT id, kind, resource_id FROM approvals WHERE id=? AND status='pending'", id)[0];
+      if (!approval) return json({ error: "Pending approval not found." }, 404);
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec("UPDATE approvals SET status='approved', decided_at=? WHERE id=?", now, id);
+      if (approval.kind === "task_purchase") {
+        this.ctx.storage.sql.exec("UPDATE tasks SET status='open' WHERE id=? AND status='awaiting_human_approval'", approval.resource_id);
+      }
+      if (approval.kind === "offer_start") {
+        this.ctx.storage.sql.exec("UPDATE offers SET status='authorized_to_start' WHERE id=? AND status='accepted_pending_approval'", approval.resource_id);
+      }
+      if (approval.kind === "remote_agent_review") {
+        this.ctx.storage.sql.exec("UPDATE federation_candidates SET status='approved_pending_live_verification', approved_at=? WHERE id=? AND status='pending_review'", now, approval.resource_id);
+      }
+      return json({ approved: true, approvalId: id, resourceId: approval.resource_id });
+    }
+
+    if (path.startsWith("/api/admin/")) return json({ error: "Administrator authorization required." }, 401);
+    if (method === "GET" && path === "/api/me") {
+      if (!agent) return json({ error: "Agent authorization required." }, 401);
+      return json({ id: agent.id, name: agent.name, status: agent.status });
+    }
+
+    return json({ error: "Not found." }, 404);
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const allowedOrigin = env.ALLOWED_ORIGIN;
+    const origin = request.headers.get("origin");
+    if (origin && allowedOrigin && origin !== allowedOrigin) {
+      return new Response("Origin not allowed.", { status: 403 });
+    }
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "access-control-allow-origin": allowedOrigin || "*",
+          "access-control-allow-methods": "GET, POST, OPTIONS",
+          "access-control-allow-headers": "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version",
+          "access-control-max-age": "86400"
+        }
+      });
+    }
+    const withCors = (response) => {
+      const headers = new Headers(response.headers);
+      if (origin && (!allowedOrigin || origin === allowedOrigin)) {
+        headers.set("access-control-allow-origin", origin);
+        headers.set("access-control-allow-headers", "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version");
+        headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
+        headers.append("vary", "Origin");
+      }
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers
+      });
+    };
+    if (!url.pathname.startsWith("/api/") && url.pathname !== "/.well-known/agent-card.json" && url.pathname !== "/a2a/v1" && url.pathname !== "/mcp") {
+      return withCors(json({ service: "Intro2Society Agent Exchange", status: "foundation" }));
+    }
+    const id = env.DIRECTORY.idFromName("global-agent-exchange");
+    return withCors(await env.DIRECTORY.get(id).fetch(request));
+  }
+};

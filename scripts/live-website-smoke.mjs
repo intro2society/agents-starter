@@ -4,7 +4,7 @@ async function expectOk(path, options) {
   const response = await fetch(base + path, options);
   const body = await response.text();
   if (!response.ok) {
-    throw new Error(`${path} returned HTTP ${response.status}: ${body.slice(0, 500)}`);
+    throw new Error(path + " returned HTTP " + response.status + ": " + body.slice(0, 500));
   }
   return { response, body };
 }
@@ -22,20 +22,31 @@ if (!Array.isArray(modelData.data) || !modelData.data.length) {
 }
 console.log("PASS: model discovery endpoint");
 
-const chat = await expectOk("/api/chat", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({
-    messages: [{
-      role: "user",
-      content: "Use current public-web research to explain Cloudflare Browser Rendering. Give a short answer and include the source URLs you consulted."
-    }]
-  })
+const chatBody = JSON.stringify({
+  messages: [{
+    role: "user",
+    content: "Use current public-web research to explain Cloudflare Browser Rendering. Give a short answer and include the source URLs you consulted."
+  }]
 });
-const chatData = JSON.parse(chat.body);
-const answer = chatData.choices?.[0]?.message?.content;
-if (typeof answer !== "string" || answer.length < 30) {
-  throw new Error("Chat endpoint did not return a substantive assistant response");
+// Live research depends on external search and rendering; retry transient empty-source responses.
+let answer = "";
+for (let attempt = 1; attempt <= 3; attempt++) {
+  const chat = await expectOk("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: chatBody
+  });
+  const chatData = JSON.parse(chat.body);
+  const message = chatData.choices?.[0]?.message;
+  answer = message?.content;
+  if (typeof answer !== "string" || answer.length < 30) {
+    throw new Error("Chat endpoint did not return a substantive assistant response");
+  }
+  if (/https?:\/\//i.test(answer)) break;
+  console.log("CHAT_RESEARCH_DIAGNOSTIC", JSON.stringify({
+    attempt,
+    answerPreview: answer.slice(0, 300)
+  }));
 }
 if (!/https?:\/\//i.test(answer)) {
   throw new Error("Chat response did not cite any source URL; current web research could not be verified from the answer");
@@ -62,7 +73,7 @@ if (!match) {
 }
 const imageResponse = await fetch(match[1]);
 if (!imageResponse.ok || !/image\//i.test(imageResponse.headers.get("content-type") || "")) {
-  throw new Error(`Generated image could not be retrieved: HTTP ${imageResponse.status}`);
+  throw new Error("Generated image could not be retrieved: HTTP " + imageResponse.status);
 }
 console.log("PASS: image generation returned a retrievable image");
 console.log(JSON.stringify({
