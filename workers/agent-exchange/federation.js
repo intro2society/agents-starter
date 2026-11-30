@@ -1,4 +1,9 @@
 const A2A_VERSION = "1.0";
+
+/** Only active credentials explicitly issued federation:submit may queue cards for review. */
+export function hasFederationSubmissionCapability(agent) {
+  return Boolean(agent && agent.status === "active" && Array.isArray(agent.scopes) && agent.scopes.includes("federation:submit"));
+}
 export function normalizeAllowedHostname(value) {
   if (typeof value !== "string") throw new Error("hostname must be text.");
   const hostname = value.trim().toLowerCase();
