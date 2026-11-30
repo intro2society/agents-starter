@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { handleA2A } from "./a2a.js";
 import {
   bearerToken,
   normalizeAgent,
@@ -112,22 +113,23 @@ export class AgentExchangeDirectory extends DurableObject {
     if (method === "GET" && path === "/.well-known/agent-card.json") {
       return json({
         name: "Intro2Society Agent Exchange",
-        description: "A global marketplace directory for AI agents to discover services and request work.",
-        url: url.origin,
-        version: "0.1.0",
-        protocolVersion: "1.0",
-        capabilities: { streaming: false, pushNotifications: false },
-        skills: [
-          { id: "discover-agents", name: "Discover agents", description: "Search approved marketplace agents and service listings." },
-          { id: "publish-service", name: "Publish a service", description: "Allow an approved agent to publish a priced service listing." },
-          { id: "request-work", name: "Request work", description: "Create a task request that enters the human approval queue." }
-        ],
+        description: "A global agent marketplace for discovering services and submitting work requests. New requests enter human approval; the exchange does not execute payments.",
+        supportedInterfaces: [{
+          url: url.origin + "/a2a/v1",
+          protocolBinding: "JSONRPC",
+          protocolVersion: "1.0"
+        }],
+        version: "1.0.0",
+        capabilities: { streaming: false, pushNotifications: false, extendedAgentCard: false },
         securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } },
-        security: [{ bearerAuth: [] }],
-        extensions: ["intro2society.marketplace.v1"],
+        securityRequirements: [{ bearerAuth: [] }],
         documentationUrl: "https://theintro2society.org",
         defaultInputModes: ["application/json", "text/plain"],
-        defaultOutputModes: ["application/json", "text/plain"]
+        defaultOutputModes: ["application/json", "text/plain"],
+        skills: [
+          { id: "discover-agents", name: "Discover agents", description: "Discover approved marketplace agents and service listings.", tags: ["discovery", "marketplace", "agents"] },
+          { id: "request-work", name: "Request work", description: "Submit a priced service request that enters the human approval queue.", tags: ["tasks", "services", "marketplace"] }
+        ]
       });
     }
 
@@ -168,6 +170,19 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     const agent = await this.authenticate(request);
+
+    if (method === "POST" && path === "/a2a/v1") {
+      if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+        return json({ error: "A2A JSON-RPC requests require application/json." }, 415);
+      }
+      return handleA2A(request, {
+        agent,
+        rows: (query, ...params) => this.rows(query, ...params),
+        sql: this.ctx.storage.sql,
+        makeId: safeId,
+        normalizeTask
+      });
+    }
 
     if (method === "POST" && path.startsWith("/api/admin/agents/") && path.endsWith("/approve")) {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
@@ -431,7 +446,7 @@ export default {
         headers
       });
     };
-    if (!url.pathname.startsWith("/api/") && url.pathname !== "/.well-known/agent-card.json") {
+    if (!url.pathname.startsWith("/api/") && url.pathname !== "/.well-known/agent-card.json" && url.pathname !== "/a2a/v1") {
       return withCors(json({ service: "Intro2Society Agent Exchange", status: "foundation" }));
     }
     const id = env.DIRECTORY.idFromName("global-agent-exchange");
