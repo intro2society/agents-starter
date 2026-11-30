@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateRemoteAgentCard, assertOutboundDispatchDisabled } from "./federation.js";
+import { validateRemoteAgentCard, assertOutboundDispatchDisabled, normalizeAllowedHostname } from "./federation.js";
 
 const base = {
   name: "Independent Research Agent",
@@ -66,4 +66,11 @@ test("rejects remote authentication requirements in the initial federation pilot
 
 test("outbound network delivery remains explicitly disabled", () => {
   assert.throws(() => assertOutboundDispatchDisabled(), /Outbound A2A delivery is disabled/);
+});
+
+test("normalizes plain DNS hostnames and rejects unsafe allowlist entries", () => {
+  assert.equal(normalizeAllowedHostname(" Partner.Example "), "partner.example");
+  for (const value of ["localhost", "127.0.0.1", "partner.example/path", "*.example.com", "partner.example:443", "partner..example", "partner.example."]) {
+    assert.throws(() => normalizeAllowedHostname(value));
+  }
 });
