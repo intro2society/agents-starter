@@ -116,7 +116,6 @@ function toolResult(id, value, isError = false) {
     jsonrpc: "2.0",
     id,
     result: {
-      resultType: "complete",
       content: [{ type: "text", text: serialized }],
       structuredContent: value,
       isError,
@@ -138,12 +137,17 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
   if (!(typeof id === "string" || (typeof id === "number" && Number.isFinite(id)))) {
     return rpcError(null, -32600, "JSON-RPC id must be a string or number.");
   }
+  const accept = request.headers.get("accept") ?? "";
+  const acceptedTypes = accept.toLowerCase();
+  if (!acceptedTypes.includes("application/json") || !acceptedTypes.includes("text/event-stream")) {
+    return rpcError(id, -32020, "Accept must include application/json and text/event-stream.");
+  }
   if (request.headers.get("mcp-protocol-version") !== PROTOCOL_VERSION ||
       rpc.params?._meta?.[META_VERSION] !== PROTOCOL_VERSION) {
-    return rpcError(id, -32600, "MCP protocol version header and request metadata must both be 2026-07-28.");
+    return rpcError(id, -32020, "MCP-Protocol-Version must match request metadata; supported version is 2026-07-28.");
   }
   if (request.headers.get("mcp-method") !== rpc.method) {
-    return rpcError(id, -32600, "Mcp-Method header must match the JSON-RPC method.");
+    return rpcError(id, -32020, "Mcp-Method header must match the JSON-RPC method.");
   }
   if (!rpc.params?._meta?.[META_CLIENT]?.name ||
       !rpc.params?._meta?.[META_CLIENT]?.version ||
@@ -159,14 +163,14 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
   if (rpc.method === "tools/list") {
     return json({
       jsonrpc: "2.0", id,
-      result: { resultType: "complete", tools: TOOLS, ttlMs: 300000, cacheScope: "private" }
+      result: { tools: TOOLS }
     });
   }
   if (rpc.method !== "tools/call") return rpcError(id, -32601, `Method not found: ${rpc.method}`, 404);
 
   const name = rpc.params?.name;
   if (request.headers.get("mcp-name") !== name) {
-    return rpcError(id, -32600, "Mcp-Name header must match params.name.");
+    return rpcError(id, -32020, "Mcp-Name header must match params.name.");
   }
   const tool = TOOLS.find((item) => item.name === name);
   if (!tool) return rpcError(id, -32602, `Unknown tool: ${String(name)}`);
