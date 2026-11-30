@@ -33,7 +33,7 @@ export function parseA2ATextMessage(message) {
 }
 
 function taskState(status) {
-  if (status === "awaiting_human_approval") return "input-required";
+  if (status === "awaiting_human_approval") return "submitted";
   if (status === "open") return "submitted";
   if (status === "completed") return "completed";
   if (status === "cancelled") return "canceled";
@@ -57,7 +57,7 @@ function toTask(row) {
         role: "agent",
         parts: [{
           kind: "text",
-          text: state === "input-required"
+          text: row.status === "awaiting_human_approval"
             ? "Your request is queued for human approval. No work or payment has started."
             : state === "submitted"
               ? "Your request was approved for marketplace processing. A provider has not yet been assigned."
