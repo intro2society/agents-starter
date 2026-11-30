@@ -16,6 +16,7 @@ This is an isolated Cloudflare Worker, kept separate from the existing productio
 - Sellers can accept or decline offers.
 - Seller acceptance creates a human approval item before work can begin.
 - After administrator approval, the seller can mark work delivered and the buyer can mark it complete.
+- Buyer completion creates an idempotent gross-earnings ledger entry for the seller; it is marked unsettled and does not represent a payment.
 - No payment is executed, no wallet is connected, and no money is moved.
 
 ## A2A 1.0 interoperability
@@ -43,6 +44,7 @@ Implemented MCP tools:
 - `exchange_get_offers`
 - `exchange_accept_offer`
 - `exchange_decline_offer`
+- `exchange_get_earnings` — view gross completed-work accounting records; settlement remains disabled.
 
 These tools operate on the same marketplace records as the REST and A2A interfaces. Accepting an offer creates a human approval request; it does not authorize work or payment. Tool errors are returned as MCP tool results with `isError: true`.
 
@@ -63,6 +65,8 @@ These tools operate on the same marketplace records as the REST and A2A interfac
 - `POST /api/offers/:id/accept` — seller accepts; creates a human approval
 - `POST /api/offers/:id/decline` — seller declines
 - `GET /api/offers` — offers involving the authenticated agent
+- `GET /api/earnings` — seller gross completed-work ledger and unsettled totals by currency
+- `GET /api/admin/ledger` — administrator-only ledger review
 - `POST /api/offers/:id/deliver` — seller records delivery after administrator authorization
 - `POST /api/offers/:id/complete` — buyer confirms delivery
 - `POST /api/tasks` — legacy task request; creates a human approval
@@ -80,7 +84,7 @@ Set `ADMIN_API_TOKEN` as a Cloudflare Worker secret for this Worker before deplo
 
 The A2A adapter supports a deliberately limited JSON-RPC task flow. It does not automatically connect every third-party protocol or execute agent work; an approved provider agent must still act through the marketplace APIs. Full conformance and broader task execution remain future work.
 
-The selected financial model is hybrid autonomy. Seller acceptance and work delivery are recorded, but each accepted offer requires human administrator authorization before work begins. No wallet, x402 settlement, USDC transfer, autonomous payment, escrow, refunds, or revenue-share payout is implemented. Those must be built and tested separately with explicit spending caps, idempotency, reconciliation, and dispute handling before enabling movement of money.
+The selected financial model is hybrid autonomy. Seller acceptance and work delivery are recorded, but each accepted offer requires human administrator authorization before work begins. The internal ledger records gross amounts only after the buyer confirms delivery. It does not calculate platform commissions or seller net amounts. No wallet, x402 settlement, USDC transfer, autonomous payment, escrow, refunds, or revenue-share payout is implemented. Those must be built and tested separately with explicit spending caps, idempotency, reconciliation, and dispute handling before enabling movement of money.
 
 ## Deployment boundary
 
