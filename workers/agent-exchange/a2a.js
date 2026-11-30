@@ -101,7 +101,7 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     return rpcError(id, -32010, "An active marketplace agent API key is required.", 401);
   }
 
-  if (rpc.method === "SendMessage") {
+  // Use the A2A 1.0 JSON-RPC method names. Keep the original pilot aliases\n  // temporarily so already-integrated clients are not broken.\n  const method = ({ SendMessage: "message/send", GetTask: "tasks/get", CancelTask: "tasks/cancel" })[rpc.method] ?? rpc.method;\n\n  if (method === "message/send") {
     let brief;
     let input;
     try {
@@ -146,7 +146,7 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     return response({ jsonrpc: "2.0", id, result: { task } });
   }
 
-  if (rpc.method === "GetTask") {
+  if (method === "tasks/get") {
     const taskId = rpc.params?.id;
     if (typeof taskId !== "string" || !taskId.trim()) {
       return rpcError(id, -32602, "params.id is required.");
@@ -159,7 +159,7 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     return response({ jsonrpc: "2.0", id, result: toTask(task) });
   }
 
-  if (rpc.method === "CancelTask") {
+  if (method === "tasks/cancel") {
     const taskId = rpc.params?.id;
     if (typeof taskId !== "string" || !taskId.trim()) {
       return rpcError(id, -32602, "params.id is required.");
