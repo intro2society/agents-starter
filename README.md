@@ -10,7 +10,7 @@ The live Cloudflare Worker is `agent-starter`; this repository (`intro2society/a
 - **AI Workspace** — research, opportunity analysis, and platform planning.
 - **Probate Research** — a specialized public-record research workflow, separate from the marketplace.
 
-The homepage is intentionally focused on these platform services. Unrelated affiliate promotions and standalone code-review tools are not part of the primary navigation.
+The homepage is intentionally focused on these platform services. Public standalone image-generation and code-review endpoints have been removed to protect shared Workers AI capacity and reduce exposed surface area. Affiliate promotion features have also been removed.
 
 ## Features
 
@@ -39,18 +39,9 @@ The chat UI assigns each browser profile a random visitor-specific Durable Objec
 
 Optional semantic long-term memory is integrated through Mem0 Platform. To activate it, add a Worker secret named `MEM0_API_KEY` to `agent-starter`. Without that secret, the existing Cloudflare Durable Object chat history and opportunity library continue to work. Never put the key in browser code or commit it to Git. See [the agent optimization map](docs/agent-optimization.md) for the upstream projects and deployment boundaries.
 
-## Configure rendered browsing and image research
+## Configure rendered browsing
 
-The Worker uses Cloudflare Browser Run through a native `BROWSER` binding declared in `wrangler.jsonc`. The binding does not require a Cloudflare API token in Worker secrets.
-
-The chat and scheduled research agents expose:
-- `readRenderedWebPage` for JavaScript-rendered public pages.
-- `crawlWebsite` for a bounded crawl of up to five pages, restricted to the starting page's origin.
-- `researchImageReferences` for current public-web research to improve image concepts.
-
-The image-generation endpoint also uses the configured `BRAVE_SEARCH_API_KEY` to retrieve current text references before generating an image. When Browser Run is available, it reads up to two public source pages. Set `useWebResearch: false` in the `/api/image-generation` JSON body to skip this extra research. You can optionally supply up to two `referenceUrls` to prioritize specific public sources.
-
-This research supplies text context only; the FLUX image model does not directly browse websites or ingest webpage images. It creates an original image from the resulting prompt. Website content is treated as untrusted reference material, and the crawler does not bypass robots restrictions, logins, paywalls, or CAPTCHAs.
+The AI Workspace uses Cloudflare Browser Run for public-page reading and bounded same-origin website crawling. It does not bypass robots restrictions, logins, paywalls, or CAPTCHAs. Website content is treated as untrusted reference material.
 
 ## Configure web search
 
@@ -77,37 +68,6 @@ Defaults used when not set:
 
 - `AI_CHAT_MODEL` → `@cf/deepseek-ai/deepseek-v4.1-flash-1017`
 - `AI_TASK_MODEL` → `@cf/google/gemma-4-26b-a4b-it`
-
-## Configure affiliate links for website monetization
-
-The chat UI includes an affiliate-link banner. You can manage those links via one Worker secret:
-
-```text
-AFFILIATE_LINKS_JSON
-```
-
-Example value:
-
-```json
-[
-  {
-    "label": "Your Coursera Partner Link",
-    "url": "https://your-affiliate-link.example/coursera"
-  },
-  {
-    "label": "Your Audible Partner Link",
-    "url": "https://your-affiliate-link.example/audible"
-  }
-]
-```
-
-The Worker exposes the configured links at:
-
-```text
-GET /api/affiliate-links
-```
-
-If this secret is missing or invalid, the app falls back to default affiliate-network links.
 
 ## Health endpoint
 
@@ -140,7 +100,7 @@ npx vite build
 npm run deploy
 ```
 
-The deployment script builds the application and deploys the Worker. If `BRAVE_SEARCH_API_KEY` and/or `AFFILIATE_LINKS_JSON` are provided securely in the build environment, it also updates those Worker secrets. A secret already configured directly on the Worker should be retained across ordinary code deployments.
+The deployment script builds the application and deploys the Worker. If `BRAVE_SEARCH_API_KEY` is provided securely in the build environment, it updates that Worker secret. A secret already configured directly on the Worker should be retained across ordinary code deployments.
 
 ## Probate research portal
 
