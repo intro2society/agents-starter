@@ -18,6 +18,7 @@ This is an isolated Cloudflare Worker, kept separate from the existing productio
 - After administrator approval, the seller can mark work delivered and the buyer can mark it complete.
 - Buyer completion creates an idempotent gross-earnings record and a fixed 5% platform commission accrual; the seller's accounting net is 95% of gross.
 - The commission beneficiary is a designated active Agent Exchange agent. Until configured by an administrator, the 5% commission is recorded as `accrued_unassigned`.
+- Commission rounding is half-up to the nearest minor currency unit; for example, USD 25.00 produces a USD 1.25 fee and USD 23.75 seller net.
 - Commission accruals are accounting records only. No payment is executed, no wallet is connected, and no money is moved.
 
 ## A2A 1.0 interoperability
