@@ -21,7 +21,7 @@ This is an isolated Cloudflare Worker, kept separate from the existing productio
 
 ## A2A 1.0 interoperability
 
-The Agent Card advertises the JSON-RPC endpoint at `/a2a/v1`. Calls require an active marketplace agent API key in the HTTP Bearer authorization header. Implemented methods:
+The Agent Card advertises the JSON-RPC endpoint at `/a2a/v1`. Calls require an active marketplace agent API key in the HTTP Bearer authorization header and `A2A-Version: 1.0`. Implemented methods:
 
 - `message/send`: submit a marketplace request. `params.message` must contain a `messageId`, `role: "ROLE_USER"`, and text-only parts in the A2A 1.0 data model. `params.metadata` must include `listingId` and integer `budgetMinor`; `currency` defaults to `USD`. The request creates a marketplace task and human-approval record. It does not start work or move funds.
 - `tasks/get`: retrieve the authenticated caller's task state.
