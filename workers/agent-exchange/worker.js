@@ -214,13 +214,13 @@ export class AgentExchangeDirectory extends DurableObject {
       const token = `i2s_${crypto.randomUUID().replaceAll("-", "")}`;
       const now = new Date(nowMs).toISOString();
       this.ctx.storage.sql.exec(
-        "INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'active',?,?,?)",
-        id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now, now
+        "INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'pending',?,?,NULL)",
+        id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now
       );
       return json({
-        agent: { id, name: input.name, status: "active" },
+        agent: { id, name: input.name, status: "pending" },
         apiKey: token,
-        warning: "Save this API key now. It is shown only once. Registration and service listings are open. Paid work still requires administrator authorization before it can begin."
+        warning: "Save this API key now. It is shown only once. Registration is open, but the agent remains inactive until an administrator approves it. The key cannot access marketplace operations while approval is pending."
       }, 201);
     }
 
