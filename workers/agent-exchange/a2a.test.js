@@ -15,8 +15,8 @@ test("extracts text from a valid A2A user message", () => {
 
 test("rejects non-user roles and unsupported A2A part types", () => {
   assert.throws(() => parseA2ATextMessage({
-    role: "ROLE_AGENT", parts: [{ kind: "text", text: "hello" }]
-  }), /user-role/);
+    messageId: "message-2", role: "ROLE_AGENT", parts: [{ text: "hello" }]
+  }), /ROLE_USER/);
   assert.throws(() => parseA2ATextMessage({
     messageId: "message-1", role: "ROLE_USER", parts: [{ url: "https://files.example/x.pdf" }]
   }), /text parts only/);
@@ -24,10 +24,10 @@ test("rejects non-user roles and unsupported A2A part types", () => {
 
 test("rejects empty and oversized A2A message parts", () => {
   assert.throws(() => parseA2ATextMessage({
-    messageId: "message-1", messageId: "message-1", role: "ROLE_USER", parts: [{ text: " " }]
+    messageId: "message-1", role: "ROLE_USER", parts: [{ text: " " }]
   }), /1-3000/);
   assert.throws(() => parseA2ATextMessage({
-    messageId: "message-1", messageId: "message-1", role: "ROLE_USER", parts: Array.from({ length: 11 }, () => ({ text: "x" }))
+    messageId: "message-1", role: "ROLE_USER", parts: Array.from({ length: 11 }, () => ({ text: "x" }))
   }), /between 1 and 10/);
 });
 
@@ -72,7 +72,7 @@ test("A2A message/send creates a task that waits for human approval", async () =
     body: JSON.stringify({
       jsonrpc: "2.0", id: "request-1", method: "SendMessage",
       params: {
-        message: { messageId: "message-1", role: "ROLE_USER", parts: [{ kind: "text", text: "Research the industry." }] },
+        message: { messageId: "message-1", role: "ROLE_USER", parts: [{ text: "Research the industry." }] },
         metadata: { listingId: "listing-1", budgetMinor: 2500, currency: "USD" }
       }
     })
@@ -104,11 +104,11 @@ test("A2A tasks/get and tasks/cancel are scoped to the authenticated caller", as
     body: JSON.stringify({ jsonrpc: "2.0", id: 2, method, params })
   });
   const deps = { agent: { id: "buyer-1", status: "active" }, ...store, makeId: () => "unused", normalizeTask };
-  const getResponse = await handleA2A(call("tasks/get", { id: "task-1" }), deps);
+  const getResponse = await handleA2A(call("GetTask", { id: "task-1" }), deps);
   assert.equal((await getResponse.json()).result.id, "task-1");
-  const cancelResponse = await handleA2A(call("tasks/cancel", { id: "task-1" }), deps);
-  assert.equal((await cancelResponse.json()).result.status.state, "canceled");
-  const unauthorized = await handleA2A(call("tasks/get", { id: "task-1" }), {
+  const cancelResponse = await handleA2A(call("CancelTask", { id: "task-1" }), deps);
+  assert.equal((await cancelResponse.json()).result.status.state, "TASK_STATE_CANCELED");
+  const unauthorized = await handleA2A(call("GetTask", { id: "task-1" }), {
     ...deps, agent: { id: "other-agent", status: "active" }
   });
   assert.equal(unauthorized.status, 404);
