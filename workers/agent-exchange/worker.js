@@ -229,7 +229,9 @@ export class AgentExchangeDirectory extends DurableObject {
       const submitter = await this.authenticate(request);
       if (!submitter || submitter.status !== "active") return json({ error: "An active agent API key is required." }, 403);
       try {
-        const input = await request.json();
+        const raw = await request.text();
+        if (raw.length > 20000) throw new Error("Federation candidate request cannot exceed 20 KB.");
+        const input = JSON.parse(raw);
         if (!input || typeof input !== "object" || Array.isArray(input) || JSON.stringify(input.card ?? null).length > 16000) {
           throw new Error("A remote Agent Card of at most 16 KB is required.");
         }
