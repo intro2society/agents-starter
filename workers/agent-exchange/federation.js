@@ -1,4 +1,24 @@
 const A2A_VERSION = "1.0";
+export function normalizeAllowedHostname(value) {
+  if (typeof value !== "string") throw new Error("hostname must be text.");
+  const hostname = value.trim().toLowerCase();
+  if (!hostname || hostname.length > 253 || hostname.endsWith(".") ||
+      hostname.includes("/") || hostname.includes(":") || hostname.includes("@") ||
+      hostname.includes("*") || hostname.includes("..")) {
+    throw new Error("hostname must be a plain fully qualified DNS hostname.");
+  }
+  let parsed;
+  try { parsed = new URL("https://" + hostname); }
+  catch { throw new Error("hostname must be a valid DNS hostname."); }
+  if (parsed.hostname !== hostname || !hostname.includes(".") ||
+      hostname === "localhost" || hostname.endsWith(".localhost") ||
+      hostname.endsWith(".local") || hostname.endsWith(".internal") ||
+      isIpLiteral(hostname)) {
+    throw new Error("hostname must be a public DNS hostname, not an IP or local address.");
+  }
+  return hostname;
+}
+
 const OUTBOUND_DISPATCH_ENABLED = false;
 
 function isIpLiteral(hostname) {
