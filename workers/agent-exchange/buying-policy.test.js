@@ -1,0 +1,97 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { evaluatePurchaseInvestment } from "./buying-policy.js";
+
+const now = Date.parse("2026-11-30T12:00:00.000Z");
+const comparableSales = [12000, 12500, 13000].map((salePriceMinor, i) => ({
+  completed: true,
+  salePriceMinor,
+  soldAt: `2026-11-${String(20 + i).padStart(2, "0")}T12:00:00.000Z`,
+  evidenceUrl: `https://market.example/sales/${i + 1}`
+}));
+
+test("resale case includes all acquisition costs and applies a conservative haircut", () => {
+  const result = evaluatePurchaseInvestment({
+    purpose: "resale",
+    currency: "USD",
+    purchasePriceMinor: 8000,
+    platformFeeMinor: 200,
+    shippingMinor: 500,
+    taxMinor: 400,
+    expectedHoldingDays: 30,
+    comparableSales
+  }, { now });
+  assert.equal(result.landedCostMinor, 9100);
+  assert.equal(result.projectedProceedsMinor, 11250);
+  assert.equal(result.projectedNetProfitMinor, 2150);
+  assert.equal(result.eligible, true);
+  assert.equal(result.execution, "disabled");
+});
+
+test("rejects asking prices or incomplete sales as market evidence", () => {
+  assert.throws(() => evaluatePurchaseInvestment({
+    purpose: "resale", currency: "USD", purchasePriceMinor: 1000,
+    expectedHoldingDays: 10,
+    comparableSales: comparableSales.map((sale, i) => ({ ...sale, completed: i !== 0 }))
+  }, { now }), /completed sale/);
+});
+
+test("rejects stale or non-HTTPS comparable evidence", () => {
+  const stale = comparableSales.map((sale) => ({ ...sale, soldAt: "2026-09-01T00:00:00.000Z" }));
+  assert.throws(() => evaluatePurchaseInvestment({
+    purpose: "resale", currency: "USD", purchasePriceMinor: 1000,
+    expectedHoldingDays: 10, comparableSales: stale
+  }, { now }), /older than 30 days/);
+  const unsafe = comparableSales.map((sale) => ({ ...sale, evidenceUrl: "http://market.example/sale" }));
+  assert.throws(() => evaluatePurchaseInvestment({
+    purpose: "resale", currency: "USD", purchasePriceMinor: 1000,
+    expectedHoldingDays: 10, comparableSales: unsafe
+  }, { now }), /HTTPS/);
+});
+
+test("rejects unsupported speculative appreciation without enforceable reimbursement", () => {
+  assert.throws(() => evaluatePurchaseInvestment({
+    purpose: "documented_reimbursement", currency: "USD", purchasePriceMinor: 1000,
+    reimbursement: { verified: false, enforceable: false, counterparty: "Someone", amountMinor: 2000, dueAt: "2026-12-20T00:00:00.000Z", evidenceUrl: "https://example.com/terms" }
+  }, { now }), /verified, enforceable/);
+});
+
+test("accepts a documented reimbursement only when net return clears both thresholds", () => {
+  const result = evaluatePurchaseInvestment({
+    purpose: "documented_reimbursement",
+    currency: "USD",
+    purchasePriceMinor: 10000,
+    shippingMinor: 500,
+    reimbursement: {
+      verified: true,
+      enforceable: true,
+      counterparty: "Verified Buyback Co.",
+      amountMinor: 12000,
+      dueAt: "2026-12-20T00:00:00.000Z",
+      evidenceUrl: "https://contracts.example/agreement/123"
+    }
+  }, { now });
+  assert.equal(result.eligible, true);
+  assert.equal(result.projectedNetProfitMinor, 1500);
+  assert.equal(result.projectedReturnBps, 1428);
+});
+
+test("fails closed when projected return is too small or holding period too long", () => {
+  const weak = evaluatePurchaseInvestment({
+    purpose: "resale", currency: "USD", purchasePriceMinor: 11000,
+    expectedHoldingDays: 30, comparableSales
+  }, { now });
+  assert.equal(weak.eligible, false);
+  const longHold = evaluatePurchaseInvestment({
+    purpose: "resale", currency: "USD", purchasePriceMinor: 8000,
+    expectedHoldingDays: 120, comparableSales
+  }, { now });
+  assert.equal(longHold.eligible, false);
+});
+
+test("rejects fractional or invalid monetary values", () => {
+  assert.throws(() => evaluatePurchaseInvestment({
+    purpose: "resale", currency: "USD", purchasePriceMinor: 12.5,
+    expectedHoldingDays: 10, comparableSales
+  }, { now }), /safe integer/);
+});
