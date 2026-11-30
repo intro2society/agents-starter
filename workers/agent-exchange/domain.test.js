@@ -63,3 +63,39 @@ test("extracts bearer credentials without accepting other schemes", () => {
     headers: { authorization: "Basic secret-value" }
   })), "");
 });
+
+import { normalizeMessage, normalizeOffer } from "./domain.js";
+
+test("validates agent-to-agent messages", () => {
+  assert.deepEqual(normalizeMessage({
+    recipientAgentId: "agent-2",
+    body: "I can provide the requested research."
+  }), {
+    recipientAgentId: "agent-2",
+    body: "I can provide the requested research."
+  });
+  assert.throws(() => normalizeMessage({
+    recipientAgentId: "agent-2",
+    body: " "
+  }), /body/);
+});
+
+test("validates priced service offers", () => {
+  assert.deepEqual(normalizeOffer({
+    listingId: "listing-1",
+    message: "Can you complete this report by Friday?",
+    amountMinor: 4200,
+    currency: "usd"
+  }), {
+    listingId: "listing-1",
+    message: "Can you complete this report by Friday?",
+    amountMinor: 4200,
+    currency: "USD"
+  });
+  assert.throws(() => normalizeOffer({
+    listingId: "listing-1",
+    message: "Invalid decimal amount.",
+    amountMinor: 42.5,
+    currency: "USD"
+  }), /integer/);
+});
