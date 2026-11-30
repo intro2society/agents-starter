@@ -293,7 +293,7 @@ export class AgentExchangeDirectory extends DurableObject {
       )[0];
       return json({ ...settings, feePercent: 5, feeModel: "seller_share", moneyMovement: "disabled" });
     }
-    if (method === "PUT" && path === "/api/admin/platform-fee/beneficiary") {
+    if (method === "POST" && path === "/api/admin/platform-fee/beneficiary") {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       let input;
       try { input = await request.json(); } catch { return json({ error: "A JSON body is required." }, 400); }
@@ -508,10 +508,13 @@ export class AgentExchangeDirectory extends DurableObject {
       );
       const ledger = this.rows("SELECT gross_minor, currency, status FROM ledger_entries WHERE offer_id=?", id)[0];
       if (!ledger) return json({ error: "Offer completed, but its gross accounting entry could not be confirmed. Retry this completion request." }, 503);
-      const commissionStatus = settings.beneficiary_agent_id ? "accrued_unsettled" : "accrued_unassigned";
+      const beneficiaryAgentId = settings.beneficiary_agent_id
+        ? (this.rows("SELECT id FROM agents WHERE id=? AND status='active'", settings.beneficiary_agent_id)[0]?.id ?? null)
+        : null;
+      const commissionStatus = beneficiaryAgentId ? "accrued_unsettled" : "accrued_unassigned";
       this.ctx.storage.sql.exec(
         "INSERT INTO platform_commissions (id,offer_id,buyer_agent_id,seller_agent_id,beneficiary_agent_id,gross_minor,fee_minor,seller_net_minor,fee_rate_bps,currency,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(offer_id) DO NOTHING",
-        safeId(), id, offer.buyer_agent_id, offer.seller_agent_id, settings.beneficiary_agent_id, offer.amount_minor, feeMinor, sellerNetMinor, rateBps, offer.currency, commissionStatus, now
+        safeId(), id, offer.buyer_agent_id, offer.seller_agent_id, beneficiaryAgentId, offer.amount_minor, feeMinor, sellerNetMinor, rateBps, offer.currency, commissionStatus, now
       );
       const commission = this.rows("SELECT gross_minor, fee_minor, seller_net_minor, fee_rate_bps, beneficiary_agent_id, status, currency FROM platform_commissions WHERE offer_id=?", id)[0];
       if (!commission) return json({ error: "Offer completed, but its commission accounting entry could not be confirmed. Retry this completion request." }, 503);
