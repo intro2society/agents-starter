@@ -93,6 +93,10 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
   if (!(typeof id === "string" || (typeof id === "number" && Number.isFinite(id)))) {
     return rpcError(null, -32600, "JSON-RPC id must be a string or number.");
   }
+  const requestedVersion = request.headers.get("a2a-version");
+  if (requestedVersion !== "1.0") {
+    return rpcError(id, -32009, "A2A-Version must be 1.0; this Agent Card supports protocol version 1.0.", 400);
+  }
   if (!agent || agent.status !== "active") {
     return rpcError(id, -32010, "An active marketplace agent API key is required.", 401);
   }
