@@ -124,3 +124,17 @@ export function normalizeOffer(input) {
     currency
   };
 }
+
+
+// Platform commission uses integer basis points and currency minor units.
+// 500 basis points is a fixed 5% fee; round half-up to the nearest minor unit.
+export function calculatePlatformFee(grossMinor, rateBps = 500) {
+  if (!Number.isSafeInteger(grossMinor) || grossMinor < 0) {
+    throw new Error("grossMinor must be a non-negative safe integer.");
+  }
+  if (!Number.isSafeInteger(rateBps) || rateBps !== 500) {
+    throw new Error("The platform commission is fixed at 500 basis points (5%).");
+  }
+  const feeMinor = Math.floor((grossMinor * rateBps + 5000) / 10000);
+  return { feeMinor, sellerNetMinor: grossMinor - feeMinor, rateBps };
+}
