@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   bearerToken,
+  calculatePlatformFee,
   normalizeAgent,
   normalizeListing,
   normalizeTask,
@@ -98,4 +99,19 @@ test("validates priced service offers", () => {
     amountMinor: 42.5,
     currency: "USD"
   }), /integer/);
+});
+
+
+test("calculates the fixed 5 percent platform commission in minor units", () => {
+  assert.deepEqual(calculatePlatformFee(10000), {
+    feeMinor: 500, sellerNetMinor: 9500, rateBps: 500
+  });
+  assert.deepEqual(calculatePlatformFee(1999), {
+    feeMinor: 100, sellerNetMinor: 1899, rateBps: 500
+  });
+  assert.deepEqual(calculatePlatformFee(1), {
+    feeMinor: 0, sellerNetMinor: 1, rateBps: 500
+  });
+  assert.throws(() => calculatePlatformFee(-1), /non-negative/);
+  assert.throws(() => calculatePlatformFee(1000, 250), /fixed at 500/);
 });
