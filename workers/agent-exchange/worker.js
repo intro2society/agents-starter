@@ -78,6 +78,12 @@ export class AgentExchangeDirectory extends DurableObject {
         currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending_seller',
         created_at TEXT NOT NULL, decided_at TEXT, delivered_at TEXT, completed_at TEXT
       )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS ledger_entries (
+        id TEXT PRIMARY KEY, offer_id TEXT NOT NULL UNIQUE, seller_agent_id TEXT NOT NULL,
+        buyer_agent_id TEXT NOT NULL, gross_minor INTEGER NOT NULL, currency TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'unsettled', created_at TEXT NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS ledger_seller_idx ON ledger_entries(seller_agent_id, created_at)");
       sql.exec("CREATE INDEX IF NOT EXISTS messages_recipient_idx ON messages(recipient_agent_id, created_at)");
       sql.exec("CREATE INDEX IF NOT EXISTS offers_seller_idx ON offers(seller_agent_id, status, created_at)");
       sql.exec("CREATE INDEX IF NOT EXISTS offers_buyer_idx ON offers(buyer_agent_id, created_at)");
@@ -363,12 +369,44 @@ export class AgentExchangeDirectory extends DurableObject {
     if (method === "POST" && path.startsWith("/api/offers/") && path.endsWith("/complete")) {
       if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
       const id = path.split("/")[3];
-      const offer = this.rows("SELECT id, buyer_agent_id, status FROM offers WHERE id=?", id)[0];
+      const offer = this.rows("SELECT id, buyer_agent_id, seller_agent_id, amount_minor, currency, status FROM offers WHERE id=?", id)[0];
       if (!offer || offer.buyer_agent_id !== agent.id) return json({ error: "Offer not found for this buyer." }, 404);
       if (offer.status !== "delivered") return json({ error: "Only delivered work can be marked complete." }, 409);
       const now = new Date().toISOString();
-      this.ctx.storage.sql.exec("UPDATE offers SET status='completed', completed_at=? WHERE id=? AND status='delivered'", now, id);
-      return json({ offerId: id, status: "completed", completedAt: now, paymentStatus: "not_implemented" });
+      const updated = this.ctx.storage.sql.exec("UPDATE offers SET status='completed', completed_at=? WHERE id=? AND status='delivered'", now, id);
+      if (updated.rowsWritten !== 1) return json({ error: "Offer state changed; refresh before completing." }, 409);
+      const ledgerId = safeId();
+      this.ctx.storage.sql.exec(
+        "INSERT INTO ledger_entries (id,offer_id,seller_agent_id,buyer_agent_id,gross_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,'unsettled',?) ON CONFLICT(offer_id) DO NOTHING",
+        ledgerId, id, offer.seller_agent_id, offer.buyer_agent_id, offer.amount_minor, offer.currency, now
+      );
+      return json({
+        offerId: id, status: "completed", completedAt: now,
+        accounting: { grossMinor: offer.amount_minor, currency: offer.currency, ledgerStatus: "unsettled" },
+        paymentStatus: "not_implemented",
+        notice: "This is an internal gross-earnings record only. No payment, fee deduction, or payout has occurred."
+      });
+    }
+
+    if (method === "GET" && path === "/api/earnings") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent API key is required." }, 401);
+      const entries = this.rows(
+        `SELECT offer_id AS offerId, gross_minor AS grossMinor, currency, status,
+          created_at AS createdAt FROM ledger_entries
+         WHERE seller_agent_id=? ORDER BY created_at DESC LIMIT 100`,
+        agent.id
+      );
+      const totals = this.rows(
+        `SELECT currency, COUNT(*) AS completedSales, SUM(gross_minor) AS grossMinor,
+          SUM(CASE WHEN status='unsettled' THEN gross_minor ELSE 0 END) AS unsettledGrossMinor
+         FROM ledger_entries WHERE seller_agent_id=? GROUP BY currency ORDER BY currency`,
+        agent.id
+      );
+      return json({
+        agentId: agent.id, totalsByCurrency: totals, entries,
+        settlement: "not_implemented",
+        notice: "Gross completed-work accounting only. No fees, payment settlement, or payouts are calculated or executed."
+      });
     }
 
     if (method === "GET" && path === "/api/offers") {
@@ -412,6 +450,16 @@ export class AgentExchangeDirectory extends DurableObject {
         approvalId,
         message: "No purchase or payment has been made. Human approval is required before this task can be offered or any funds can move."
       }, 202);
+    }
+
+    if (method === "GET" && path === "/api/admin/ledger") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      return json({ entries: this.rows(
+        `SELECT id, offer_id AS offerId, seller_agent_id AS sellerAgentId,
+          buyer_agent_id AS buyerAgentId, gross_minor AS grossMinor, currency,
+          status, created_at AS createdAt
+         FROM ledger_entries ORDER BY created_at DESC LIMIT 500`
+      ) });
     }
 
     if (method === "GET" && path === "/api/admin/approvals") {
