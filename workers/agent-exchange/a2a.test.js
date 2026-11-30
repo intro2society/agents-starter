@@ -68,7 +68,7 @@ test("A2A message/send creates a task that waits for human approval", async () =
   const store = fakeStore();
   const request = new Request("https://exchange.example/a2a/v1", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "a2a-version": "1.0" },
     body: JSON.stringify({
       jsonrpc: "2.0", id: "request-1", method: "SendMessage",
       params: {
@@ -100,7 +100,7 @@ test("A2A tasks/get and tasks/cancel are scoped to the authenticated caller", as
   });
   const call = (method, params) => new Request("https://exchange.example/a2a/v1", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "a2a-version": "1.0" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 2, method, params })
   });
   const deps = { agent: { id: "buyer-1", status: "active" }, ...store, makeId: () => "unused", normalizeTask };
@@ -112,4 +112,18 @@ test("A2A tasks/get and tasks/cancel are scoped to the authenticated caller", as
     ...deps, agent: { id: "other-agent", status: "active" }
   });
   assert.equal(unauthorized.status, 404);
+});
+
+test("A2A requires an explicit supported protocol version", async () => {
+  const req = new Request("https://exchange.example/a2a/v1", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "GetTask", params: { id: "task-1" } })
+  });
+  const response = await handleA2A(req, {
+    agent: { id: "buyer-1", status: "active" }, ...fakeStore(),
+    makeId: () => "unused", normalizeTask
+  });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error.code, -32009);
 });
