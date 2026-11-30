@@ -10,7 +10,7 @@ export function normalizeAllowedHostname(value) {
   let parsed;
   try { parsed = new URL("https://" + hostname); }
   catch { throw new Error("hostname must be a valid DNS hostname."); }
-  if (parsed.hostname !== hostname || !hostname.includes(".") ||
+  if (parsed.hostname !== hostname || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/.test(hostname) || !hostname.includes(".") ||
       hostname === "localhost" || hostname.endsWith(".localhost") ||
       hostname.endsWith(".local") || hostname.endsWith(".internal") ||
       isIpLiteral(hostname)) {
