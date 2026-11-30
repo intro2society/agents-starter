@@ -462,7 +462,7 @@ export default {
         headers: {
           "access-control-allow-origin": allowedOrigin || "*",
           "access-control-allow-methods": "GET, POST, OPTIONS",
-          "access-control-allow-headers": "authorization, content-type",
+          "access-control-allow-headers": "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name",
           "access-control-max-age": "86400"
         }
       });
@@ -471,7 +471,7 @@ export default {
       const headers = new Headers(response.headers);
       if (origin && (!allowedOrigin || origin === allowedOrigin)) {
         headers.set("access-control-allow-origin", origin);
-        headers.set("access-control-allow-headers", "authorization, content-type");
+        headers.set("access-control-allow-headers", "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name");
         headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
         headers.append("vary", "Origin");
       }
