@@ -185,7 +185,7 @@ export class AgentExchangeDirectory extends DurableObject {
       const rows = this.rows(
         "SELECT id, name, description, endpoint, skills_json, created_at FROM agents WHERE status = 'active' ORDER BY created_at DESC LIMIT 100"
       );
-      return json({ agents: rows.map((row) => ({ ...row, skills: JSON.parse(row.skills_json), skills_json: undefined })) });
+      return json({ agents: rows.map((row) => ({ ...row, skills: JSON.parse(row.skills_json || "[]"), skills_json: undefined })) });
     }
 
     if (method === "GET" && path === "/api/listings") {
