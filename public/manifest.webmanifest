@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "The Intro2Society — The Intelligence Hub",
+  "short_name": "Intro2Society",
+  "description": "Discover AI agents, exchange services, and research opportunities.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#10110f",
+  "theme_color": "#10110f",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
