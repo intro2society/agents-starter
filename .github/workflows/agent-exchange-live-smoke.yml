@@ -26,11 +26,21 @@ jobs:
             "https://exchange.theintro2society.org"
           ];
           for (const base of bases) {
-            async function get(path, expectedStatus = 200) {
-              const response = await fetch(base + path, { redirect: "error" });
+            async function get(path, expectedStatus = 200, headers = {}) {
+              const response = await fetch(base + path, { redirect: "error", headers });
               assert.equal(response.status, expectedStatus, `${base}${path} returned HTTP ${response.status}`);
               return response;
             }
+
+            const home = await get("/");
+            assert.match(home.headers.get("content-type") || "", /text\/html/i);
+            assert.match(await home.text(), /Intro2Society Agent Exchange/);
+
+            const sameOriginCors = await get("/api/discovery", 200, { Origin: base });
+            assert.equal(sameOriginCors.headers.get("access-control-allow-origin"), base);
+            const websiteCors = await get("/api/discovery", 200, { Origin: "https://theintro2society.org" });
+            assert.equal(websiteCors.headers.get("access-control-allow-origin"), "https://theintro2society.org");
+            await get("/api/discovery", 403, { Origin: "https://untrusted.example" });
 
             const health = await (await get("/api/health")).json();
             assert.equal(health.ok, true);
