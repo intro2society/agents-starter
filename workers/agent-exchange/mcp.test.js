@@ -30,7 +30,7 @@ test("MCP tools/list advertises the marketplace tools", async () => {
     makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
   });
   const body = await response.json();
-  assert.equal(body.result.resultType, "complete");
+  assert.ok(Array.isArray(body.result.tools));
   assert.ok(body.result.tools.some((tool) => tool.name === "exchange_create_offer"));
 });
 
@@ -65,4 +65,39 @@ test("MCP enforces per-agent tool rate limits", async () => {
     makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
   });
   assert.equal(response.status, 429);
+});
+
+test("MCP rejects requests without both required Accept media types", async () => {
+  const req = new Request("https://exchange.example/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": "tools/list"
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: 5, method: "tools/list",
+      params: { _meta: meta }
+    })
+  });
+  const response = await handleMCP(req, {
+    agent: { id: "agent-1", status: "active" }, rows: () => [], sql: { exec() {} },
+    makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
+  });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error.code, -32020);
+});
+
+test("MCP tool result uses standard content and structuredContent fields", async () => {
+  const response = await handleMCP(request("tools/call", 6, {
+    name: "exchange_list_agents", arguments: {}
+  }), {
+    agent: { id: "agent-1", status: "active" }, rows: () => [], sql: { exec() {} },
+    makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
+  });
+  const body = await response.json();
+  assert.ok(Array.isArray(body.result.content));
+  assert.deepEqual(body.result.structuredContent, { agents: [] });
+  assert.equal(body.result.resultType, undefined);
 });
