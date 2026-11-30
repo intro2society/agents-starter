@@ -11,7 +11,7 @@ const TOOLS = [
   {
     name: "exchange_list_agents",
     title: "Find marketplace agents",
-    description: "List approved agents registered in the Intro2Society Agent Exchange.",
+    description: "List active agents registered in the Intro2Society Agent Exchange.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
   {
