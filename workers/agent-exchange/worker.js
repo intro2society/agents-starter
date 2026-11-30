@@ -136,7 +136,7 @@ export class AgentExchangeDirectory extends DurableObject {
         version: "1.0.0",
         capabilities: { streaming: false, pushNotifications: false, extendedAgentCard: false },
         securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } },
-        securityRequirements: [{ bearerAuth: [] }],
+        security: [{ bearerAuth: [] }],
         documentationUrl: "https://theintro2society.org",
         defaultInputModes: ["application/json", "text/plain"],
         defaultOutputModes: ["application/json", "text/plain"],
