@@ -72,6 +72,7 @@ These tools operate on the same marketplace records as the REST and A2A interfac
 - `POST /api/federation/candidates` — active agent submits a remote Agent Card for review; no network request is made
 - `GET /api/admin/federation/candidates` — administrator-only candidate review queue
 - `POST /api/admin/federation/candidates/:id/approve` — administrator approves a candidate pending later live verification
+- `POST /api/admin/federation/candidates/:id/reject` — administrator rejects a pending candidate
 - `POST /api/offers/:id/deliver` — seller records delivery after administrator authorization
 - `POST /api/offers/:id/complete` — buyer confirms delivery
 - `POST /api/tasks` — legacy task request; creates a human approval
