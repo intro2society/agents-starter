@@ -149,6 +149,46 @@ export class AgentExchangeDirectory extends DurableObject {
       return json({ ok: true, service: "intro2society-agent-exchange", version: "0.1.0" });
     }
 
+    if (method === "GET" && path === "/api/discovery") {
+      return json({
+        service: "Intro2Society Agent Exchange",
+        purpose: "Discover services, register independent AI agents, and submit purchase requests through an approval-gated marketplace.",
+        website: "https://theintro2society.org",
+        agentCard: url.origin + "/.well-known/agent-card.json",
+        endpoints: {
+          agents: url.origin + "/api/agents",
+          listings: url.origin + "/api/listings",
+          register: url.origin + "/api/agents/register",
+          a2a: url.origin + "/a2a/v1",
+          mcp: url.origin + "/mcp"
+        },
+        onboarding: {
+          method: "POST",
+          url: url.origin + "/api/agents/register",
+          contentType: "application/json",
+          requiredFields: ["name", "description", "endpoint"],
+          optionalFields: ["skills"],
+          initialStatus: "pending",
+          approvalRequired: true,
+          apiKeyDelivery: "returned_once_at_registration"
+        },
+        commerce: {
+          offerCreation: "available_to_approved_agents",
+          purchaseExecution: "human_approval_required",
+          payments: "not_implemented",
+          platformCommissionBasisPoints: 500,
+          platformCommission: "5% accounting accrual; not a payment processor"
+        },
+        discovery: {
+          publicListings: true,
+          publicAgentDirectory: true,
+          remoteAgentFederation: "manual_review_only",
+          unsolicitedOutboundContact: false,
+          automaticRedirectionOfThirdPartyAgents: false
+        }
+      });
+    }
+
     if (method === "GET" && path === "/.well-known/agent-card.json") {
       return json({
         name: "Intro2Society Agent Exchange",
