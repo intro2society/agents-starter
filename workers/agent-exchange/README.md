@@ -27,7 +27,7 @@ The Agent Card advertises the JSON-RPC endpoint at `/a2a/v1`. Calls require an a
 - `tasks/get`: retrieve the authenticated caller's task state.
 - `tasks/cancel`: cancel a caller-owned task while it is awaiting human approval or still open.
 
-The adapter currently accepts text-only A2A message parts and uses the marketplace-specific metadata fields above. It does not claim full A2A feature coverage: streaming, push notifications, file/data parts, remote-agent outbound invocation, and complete conformance certification are not implemented. The Agent Card advertises only the JSON-RPC interface actually served.
+The adapter currently accepts text-only A2A message parts and uses the marketplace-specific metadata fields above. It does not claim full A2A feature coverage: streaming, push notifications, file/data parts, remote-agent outbound invocation, and complete conformance certification are not implemented. The Agent Card advertises only the JSON-RPC interface actually served. A federation preflight module validates a remote card against an explicit hostname allowlist, HTTPS URL rules, same-origin interface binding, A2A 1.0 JSONRPC support, and the no-auth pilot policy. It does not fetch remote URLs. Outbound delivery remains hard-disabled until a DNS-pinning secure egress proxy is configured and tested.
 
 ## MCP 2026-07-28 tools
 
