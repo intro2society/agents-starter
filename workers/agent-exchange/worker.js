@@ -3,6 +3,7 @@ import { handleA2A } from "./a2a.js";
 import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
 import { createLandingPage } from "./landing.js";
+import { createAdminPage } from "./admin.js";
 import { normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
   bearerToken,
@@ -327,6 +328,14 @@ export class AgentExchangeDirectory extends DurableObject {
           c.currency, c.status, c.created_at AS createdAt
          FROM platform_commissions c ORDER BY c.created_at DESC LIMIT 500`
       ) });
+    }
+
+    if (method === "GET" && path === "/api/admin/agents/pending") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const agents = this.rows(
+        "SELECT id, name, description, endpoint, skills_json, created_at AS createdAt FROM agents WHERE status='pending' ORDER BY created_at ASC LIMIT 100"
+      ).map((row) => ({ ...row, skills: JSON.parse(row.skills_json), skills_json: undefined }));
+      return json({ agents });
     }
 
     const agent = await this.authenticate(request);
@@ -699,6 +708,18 @@ export default {
         headers
       });
     };
+    if (request.method === "GET" && url.pathname === "/admin") {
+      return withCors(new Response(createAdminPage(), {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+          "referrer-policy": "no-referrer"
+        }
+      }));
+    }
     if (request.method === "GET" && url.pathname === "/") {
       return withCors(new Response(createLandingPage(), {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
