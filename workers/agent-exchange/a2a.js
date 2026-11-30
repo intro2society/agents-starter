@@ -165,7 +165,8 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     if (!["awaiting_human_approval", "open"].includes(task.status)) {
       return rpcError(id, -32002, "Task can no longer be canceled.", 409);
     }
-    sql.exec("UPDATE tasks SET status='cancelled' WHERE id=? AND buyer_agent_id=?", taskId, agent.id);
+    const canceled = sql.exec("UPDATE tasks SET status='cancelled' WHERE id=? AND buyer_agent_id=? AND status IN ('awaiting_human_approval', 'open')", taskId, agent.id);
+    if (canceled.rowsWritten !== 1) return rpcError(id, -32002, "Task state changed; refresh before canceling.", 409);
     sql.exec(
       "UPDATE approvals SET status='cancelled', decided_at=? WHERE kind='task_purchase' AND resource_id=? AND status='pending'",
       new Date().toISOString(), taskId
