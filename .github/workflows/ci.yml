@@ -62,6 +62,12 @@ jobs:
       - name: Validate nationwide probate scraper Wrangler configuration
         run: npx wrangler deploy --dry-run --config wrangler.scraper.jsonc
 
+      - name: Test Agent Exchange validation
+        run: node --test workers/agent-exchange/domain.test.js
+
+      - name: Validate Agent Exchange Wrangler configuration
+        run: npx wrangler deploy --dry-run --config wrangler.exchange.jsonc
+
       - name: Test internal service hub routing
         run: node --test workers/service-hub/worker.test.js
 
