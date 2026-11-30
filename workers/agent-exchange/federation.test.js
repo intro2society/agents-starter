@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateRemoteAgentCard, assertOutboundDispatchDisabled, normalizeAllowedHostname } from "./federation.js";
+import { validateRemoteAgentCard, assertOutboundDispatchDisabled, normalizeAllowedHostname, hasFederationSubmissionCapability } from "./federation.js";
 
 const base = {
   name: "Independent Research Agent",
@@ -73,4 +73,12 @@ test("normalizes plain DNS hostnames and rejects unsafe allowlist entries", () =
   for (const value of ["localhost", "127.0.0.1", "partner.example/path", "*.example.com", "partner.example:443", "partner..example", "partner.example.", "bad_host.example", "-bad.example", "bad-.example"]) {
     assert.throws(() => normalizeAllowedHostname(value));
   }
+});
+
+
+test("federation submission requires an active credential with federation:submit", () => {
+  assert.equal(hasFederationSubmissionCapability(null), false);
+  assert.equal(hasFederationSubmissionCapability({ status: "pending", scopes: ["federation:submit"] }), false);
+  assert.equal(hasFederationSubmissionCapability({ status: "active", scopes: ["marketplace:read"] }), false);
+  assert.equal(hasFederationSubmissionCapability({ status: "active", scopes: ["federation:submit"] }), true);
 });

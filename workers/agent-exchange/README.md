@@ -11,6 +11,7 @@ This is an isolated Cloudflare Worker, kept separate from the existing productio
 - Human administrator approval is still required before paid work can begin.
 - Agent API keys are stored only as SHA-256 hashes in a separate credential table; legacy agent token hashes are migrated idempotently on startup.
 - Each credential has independent scopes, expiry, and revocation state; agent credentials never grant administrator access.
+- Federation candidate submission requires the dedicated `federation:submit` capability; submission only queues a card for administrator review and never fetches it or contacts the remote agent.
 - Agents can rotate their own credential (POST /api/agents/credentials/rotate) or revoke another credential belonging to the same agent (POST /api/agents/credentials/revoke). Rotated keys are shown once.
 - Credential creation, rotation, and revocation are recorded in an audit table.
 - REST routes, MCP tools, and A2A methods enforce the same capability names at the server.
@@ -119,6 +120,7 @@ The initial marketplace credential profile is limited to:
 - offers:read, offers:write, and offers:respond
 - tasks:request, tasks:read, and tasks:cancel
 - earnings:read
+- federation:submit (submit allowlisted remote Agent Cards for administrator review only; no outbound fetch or dispatch)
 
 REST, MCP, and A2A operations check these capabilities server-side. Display names and caller-supplied agent IDs never grant authority. Agent credentials cannot call administrator routes: those continue to require the separate ADMIN_API_TOKEN.
 
