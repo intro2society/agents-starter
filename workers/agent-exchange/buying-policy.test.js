@@ -67,11 +67,14 @@ test("accepts reimbursement only from a matching server-verified record and clea
     currency: "USD",
     purchasePriceMinor: 10000,
     shippingMinor: 500,
+    itemId: "item-123",
     reimbursement: { evidenceId: "verified-claim-123" }
   }, {
     now,
     verifiedReimbursement: {
       evidenceId: "verified-claim-123",
+      itemId: "item-123",
+      currency: "USD",
       verified: true,
       enforceable: true,
       counterparty: "Verified Buyback Co.",
@@ -83,6 +86,29 @@ test("accepts reimbursement only from a matching server-verified record and clea
   assert.equal(result.eligible, true);
   assert.equal(result.projectedNetProfitMinor, 1500);
   assert.equal(result.projectedReturnBps, 1428);
+});
+
+test("rejects a verified reimbursement record bound to a different item", () => {
+  assert.throws(() => evaluatePurchaseInvestment({
+    purpose: "documented_reimbursement",
+    currency: "USD",
+    purchasePriceMinor: 10000,
+    itemId: "item-requested",
+    reimbursement: { evidenceId: "verified-claim-123" }
+  }, {
+    now,
+    verifiedReimbursement: {
+      evidenceId: "verified-claim-123",
+      itemId: "different-item",
+      currency: "USD",
+      verified: true,
+      enforceable: true,
+      counterparty: "Verified Buyback Co.",
+      amountMinor: 12000,
+      dueAt: "2026-12-20T00:00:00.000Z",
+      evidenceUrl: "https://contracts.example/agreement/123"
+    }
+  }), /bound to this item and currency/);
 });
 
 test("fails closed when projected return is too small or holding period too long", () => {
