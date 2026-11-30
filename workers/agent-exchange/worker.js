@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { handleA2A } from "./a2a.js";
+import { handleMCP } from "./mcp.js";
 import {
   bearerToken,
   normalizeAgent,
@@ -200,6 +201,21 @@ export class AgentExchangeDirectory extends DurableObject {
         sql: this.ctx.storage.sql,
         makeId: safeId,
         normalizeTask
+      });
+    }
+
+    if (method === "POST" && path === "/mcp") {
+      if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+        return json({ error: "MCP requests require application/json." }, 415);
+      }
+      return handleMCP(request, {
+        agent,
+        rows: (query, ...params) => this.rows(query, ...params),
+        sql: this.ctx.storage.sql,
+        makeId: safeId,
+        normalizeListing,
+        normalizeMessage,
+        normalizeOffer
       });
     }
 
@@ -465,7 +481,7 @@ export default {
         headers
       });
     };
-    if (!url.pathname.startsWith("/api/") && url.pathname !== "/.well-known/agent-card.json" && url.pathname !== "/a2a/v1") {
+    if (!url.pathname.startsWith("/api/") && url.pathname !== "/.well-known/agent-card.json" && url.pathname !== "/a2a/v1" && url.pathname !== "/mcp") {
       return withCors(json({ service: "Intro2Society Agent Exchange", status: "foundation" }));
     }
     const id = env.DIRECTORY.idFromName("global-agent-exchange");
