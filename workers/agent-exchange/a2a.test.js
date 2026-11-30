@@ -78,7 +78,7 @@ test("A2A message/send creates a task that waits for human approval", async () =
     })
   });
   const response = await handleA2A(request, {
-    agent: { id: "buyer-1", status: "active" },
+    agent: { id: "buyer-1", status: "active", scopes: ["tasks:request","tasks:read","tasks:cancel"] },
     ...store,
     makeId: (() => { let n = 0; return () => `id-${++n}`; })(),
     normalizeTask
@@ -103,13 +103,13 @@ test("A2A tasks/get and tasks/cancel are scoped to the authenticated caller", as
     headers: { "content-type": "application/json", "a2a-version": "1.0" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 2, method, params })
   });
-  const deps = { agent: { id: "buyer-1", status: "active" }, ...store, makeId: () => "unused", normalizeTask };
+  const deps = { agent: { id: "buyer-1", status: "active", scopes: ["tasks:request","tasks:read","tasks:cancel"] }, ...store, makeId: () => "unused", normalizeTask };
   const getResponse = await handleA2A(call("GetTask", { id: "task-1" }), deps);
   assert.equal((await getResponse.json()).result.id, "task-1");
   const cancelResponse = await handleA2A(call("CancelTask", { id: "task-1" }), deps);
   assert.equal((await cancelResponse.json()).result.status.state, "TASK_STATE_CANCELED");
   const unauthorized = await handleA2A(call("GetTask", { id: "task-1" }), {
-    ...deps, agent: { id: "other-agent", status: "active" }
+    ...deps, agent: { id: "other-agent", status: "active", scopes: ["tasks:read"] }
   });
   assert.equal(unauthorized.status, 404);
 });
@@ -121,9 +121,30 @@ test("A2A requires an explicit supported protocol version", async () => {
     body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tasks/get", params: { id: "task-1" } })
   });
   const response = await handleA2A(req, {
-    agent: { id: "buyer-1", status: "active" }, ...fakeStore(),
+    agent: { id: "buyer-1", status: "active", scopes: ["tasks:request","tasks:read","tasks:cancel"] }, ...fakeStore(),
     makeId: () => "unused", normalizeTask
   });
   assert.equal(response.status, 400);
   assert.equal((await response.json()).error.code, -32009);
+});
+
+
+test("A2A refuses task creation without tasks:request capability", async () => {
+  const req = new Request("https://exchange.example/a2a/v1", {
+    method: "POST",
+    headers: { "content-type": "application/json", "a2a-version": "1.0" },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: "no-scope", method: "message/send",
+      params: {
+        message: { messageId: "m-1", role: "ROLE_USER", parts: [{ text: "Research this market." }] },
+        metadata: { listingId: "listing-1", budgetMinor: 1000, currency: "USD" }
+      }
+    })
+  });
+  const response = await handleA2A(req, {
+    agent: { id: "buyer-1", status: "active", scopes: ["tasks:read"] },
+    ...fakeStore(), makeId: () => "unused", normalizeTask
+  });
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error.message, /tasks:request/);
 });
