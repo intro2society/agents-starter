@@ -112,24 +112,8 @@ type AgentModelEnvironment = Env & {
   AI_CHAT_MODEL?: string;
   AI_TASK_MODEL?: string;
 };
-type MonetizationEnvironment = Env & {
-  AFFILIATE_LINKS_JSON?: string;
-};
-
-type AffiliateLink = {
-  label: string;
-  url: string;
-};
-
 const DEFAULT_CHAT_MODEL = "@cf/zai-org/glm-4.7-flash";
 const DEFAULT_TASK_MODEL = "@cf/google/gemma-4-26b-a4b-it";
-const DEFAULT_AFFILIATE_LINKS: AffiliateLink[] = [
-  { label: "Amazon Associates", url: "https://affiliate-program.amazon.com/" },
-  { label: "Impact Affiliate Network", url: "https://impact.com/" },
-  { label: "PartnerStack", url: "https://partnerstack.com/" },
-  { label: "ClickBank", url: "https://www.clickbank.com/" }
-];
-
 function resolveModel(
   env: Env,
   key: "AI_CHAT_MODEL" | "AI_TASK_MODEL",
@@ -139,39 +123,6 @@ function resolveModel(
   return configured || fallback;
 }
 
-function resolveAffiliateLinks(env: Env): AffiliateLink[] {
-  const configured = (
-    env as MonetizationEnvironment
-  ).AFFILIATE_LINKS_JSON?.trim();
-  if (!configured) return DEFAULT_AFFILIATE_LINKS;
-  try {
-    const parsed = JSON.parse(configured) as unknown;
-    if (!Array.isArray(parsed)) return DEFAULT_AFFILIATE_LINKS;
-    const links = parsed
-      .map((item): AffiliateLink | null => {
-        if (!item || typeof item !== "object") return null;
-        const label =
-          "label" in item && typeof item.label === "string"
-            ? item.label.trim()
-            : "";
-        const url =
-          "url" in item && typeof item.url === "string" ? item.url.trim() : "";
-        if (!label || !url) return null;
-        try {
-          const target = new URL(url);
-          if (!/^https?:$/.test(target.protocol)) return null;
-        } catch {
-          return null;
-        }
-        return { label, url };
-      })
-      .filter((link): link is AffiliateLink => Boolean(link))
-      .slice(0, 8);
-    return links.length ? links : DEFAULT_AFFILIATE_LINKS;
-  } catch {
-    return DEFAULT_AFFILIATE_LINKS;
-  }
-}
 
 function latestUserMessageText(messages: unknown): string {
   if (!Array.isArray(messages)) return "";
@@ -856,11 +807,6 @@ export default {
           task: resolveModel(env, "AI_TASK_MODEL", DEFAULT_TASK_MODEL)
         },
         timestamp: new Date().toISOString()
-      });
-    }
-    if (url.pathname === "/api/affiliate-links") {
-      return Response.json({
-        links: resolveAffiliateLinks(env)
       });
     }
     const isWriteOrSocket =
