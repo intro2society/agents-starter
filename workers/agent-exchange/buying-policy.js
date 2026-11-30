@@ -97,21 +97,27 @@ export function evaluatePurchaseInvestment(input, options = {}) {
     }
     evidenceSummary = { type: "completed_comparable_sales", count: prices.length, medianSaleMinor, haircutBps };
   } else if (purpose === "documented_reimbursement") {
-    const proof = input.reimbursement;
-    if (!proof || proof.verified !== true || proof.enforceable !== true) {
-      throw new Error("Future reimbursement requires verified, enforceable documentation.");
+    // The agent's proposal is untrusted. Verification details must be loaded by
+    // trusted server code and passed separately; never trust booleans supplied
+    // in the agent-controlled request body.
+    const requested = input.reimbursement;
+    const proof = options.verifiedReimbursement;
+    if (!requested || typeof requested.evidenceId !== "string" || !requested.evidenceId.trim() ||
+        !proof || proof.evidenceId !== requested.evidenceId ||
+        proof.verified !== true || proof.enforceable !== true) {
+      throw new Error("Future reimbursement requires a matching server-verified, enforceable evidence record.");
     }
     if (typeof proof.counterparty !== "string" || !proof.counterparty.trim() || proof.counterparty.length > 200) {
-      throw new Error("A named reimbursement counterparty is required.");
+      throw new Error("A named reimbursement counterparty is required in the verified evidence record.");
     }
-    httpsEvidenceUrl(proof.evidenceUrl, "reimbursement.evidenceUrl");
-    const dueAt = dateMillis(proof.dueAt, "reimbursement.dueAt");
+    httpsEvidenceUrl(proof.evidenceUrl, "verifiedReimbursement.evidenceUrl");
+    const dueAt = dateMillis(proof.dueAt, "verifiedReimbursement.dueAt");
     if (dueAt <= now || dueAt - now > maxHoldingDays * DAY_MS) {
-      throw new Error("Reimbursement due date must be in the future and within the holding horizon.");
+      throw new Error("Verified reimbursement due date must be in the future and within the holding horizon.");
     }
-    projectedProceedsMinor = integer(proof.amountMinor, "reimbursement.amountMinor", { min: 1 });
+    projectedProceedsMinor = integer(proof.amountMinor, "verifiedReimbursement.amountMinor", { min: 1 });
     holdingDays = Math.ceil((dueAt - now) / DAY_MS);
-    evidenceSummary = { type: "verified_enforceable_reimbursement", counterparty: proof.counterparty.trim(), dueAt: new Date(dueAt).toISOString() };
+    evidenceSummary = { type: "verified_enforceable_reimbursement", evidenceId: proof.evidenceId, counterparty: proof.counterparty.trim(), dueAt: new Date(dueAt).toISOString() };
   } else {
     throw new Error("purpose must be resale or documented_reimbursement; speculative appreciation alone is ineligible.");
   }
