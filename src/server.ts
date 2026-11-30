@@ -499,7 +499,7 @@ export class ChatAgent extends AIChatAgent<Env> {
           this.env,
           latestUserText.slice(0, 400),
           5,
-          true
+          false
         );
         const sourceContext = liveResearch.sources.map((source, index) => [
           `${index + 1}. ${source.title}`,
