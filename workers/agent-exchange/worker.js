@@ -58,6 +58,10 @@ export class AgentExchangeDirectory extends DurableObject {
         requested_by TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
         created_at TEXT NOT NULL, decided_at TEXT
       )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS agent_rate_limits (
+        agent_id TEXT NOT NULL, bucket INTEGER NOT NULL, attempts INTEGER NOT NULL,
+        PRIMARY KEY (agent_id, bucket)
+      )`);
       sql.exec(`CREATE TABLE IF NOT EXISTS registration_limits (
         ip_hash TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL, attempts INTEGER NOT NULL
       )`);
