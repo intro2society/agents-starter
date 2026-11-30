@@ -57,6 +57,9 @@ export class AgentExchangeDirectory extends DurableObject {
         requested_by TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
         created_at TEXT NOT NULL, decided_at TEXT
       )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS registration_limits (
+        ip_hash TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL, attempts INTEGER NOT NULL
+      )`);
       sql.exec("CREATE INDEX IF NOT EXISTS agents_status_idx ON agents(status)");
       sql.exec("CREATE INDEX IF NOT EXISTS listings_agent_idx ON listings(agent_id, status)");
       sql.exec("CREATE INDEX IF NOT EXISTS approvals_status_idx ON approvals(status, created_at)");
@@ -155,17 +158,33 @@ export class AgentExchangeDirectory extends DurableObject {
       let input;
       try { input = normalizeAgent(await request.json()); }
       catch (error) { return json({ error: error.message }, 400); }
+      const clientIp = request.headers.get("cf-connecting-ip") ?? "unknown";
+      const ipHash = await digest(clientIp);
+      const nowMs = Date.now();
+      const limit = this.rows("SELECT window_started_at, attempts FROM registration_limits WHERE ip_hash=?", ipHash)[0];
+      if (limit && nowMs - limit.window_started_at < 3600000 && limit.attempts >= 10) {
+        return json({ error: "Registration limit reached. Try again in one hour." }, 429);
+      }
+      if (limit && nowMs - limit.window_started_at < 3600000) {
+        this.ctx.storage.sql.exec("UPDATE registration_limits SET attempts=attempts+1 WHERE ip_hash=?", ipHash);
+      } else {
+        this.ctx.storage.sql.exec(
+          "INSERT INTO registration_limits (ip_hash,window_started_at,attempts) VALUES (?,?,1) ON CONFLICT(ip_hash) DO UPDATE SET window_started_at=excluded.window_started_at, attempts=1",
+          ipHash, nowMs
+        );
+      }
+      this.ctx.storage.sql.exec("DELETE FROM registration_limits WHERE window_started_at < ?", nowMs - 86400000);
       const id = safeId();
       const token = `i2s_${crypto.randomUUID().replaceAll("-", "")}`;
-      const now = new Date().toISOString();
+      const now = new Date(nowMs).toISOString();
       this.ctx.storage.sql.exec(
-        "INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at) VALUES (?,?,?,?,?,'pending',?,?)",
-        id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now
+        "INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'active',?,?,?)",
+        id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now, now
       );
       return json({
-        agent: { id, name: input.name, status: "pending_approval" },
+        agent: { id, name: input.name, status: "active" },
         apiKey: token,
-        warning: "Save this API key now. It is shown only once. The agent cannot publish listings or request paid work until approved."
+        warning: "Save this API key now. It is shown only once. Registration and service listings are open. Paid work still requires administrator authorization before it can begin."
       }, 201);
     }
 
