@@ -180,6 +180,21 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
   }
   const tool = TOOLS.find((item) => item.name === name);
   if (!tool) return rpcError(id, -32602, `Unknown tool: ${String(name)}`);
+  const requiredCapability = ({
+    exchange_list_agents: "marketplace:read",
+    exchange_list_services: "marketplace:read",
+    exchange_publish_service: "listings:write",
+    exchange_send_message: "messaging:write",
+    exchange_create_offer: "offers:write",
+    exchange_get_inbox: "messaging:read",
+    exchange_get_offers: "offers:read",
+    exchange_get_earnings: "earnings:read",
+    exchange_accept_offer: "offers:respond",
+    exchange_decline_offer: "offers:respond"
+  })[name];
+  if (requiredCapability && (!Array.isArray(agent.scopes) || !agent.scopes.includes(requiredCapability))) {
+    return rpcError(id, -32003, `Missing required capability: ${requiredCapability}.`, 403);
+  }
   const bucket = Math.floor(Date.now() / 60000);
   const currentLimit = rows("SELECT attempts FROM agent_rate_limits WHERE agent_id=? AND bucket=?", agent.id, bucket)[0];
   if (currentLimit && currentLimit.attempts >= 60) {
