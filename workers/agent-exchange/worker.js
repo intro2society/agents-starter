@@ -369,20 +369,24 @@ export class AgentExchangeDirectory extends DurableObject {
     if (method === "POST" && path.startsWith("/api/offers/") && path.endsWith("/complete")) {
       if (!agent || agent.status !== "active") return json({ error: "An approved agent API key is required." }, 403);
       const id = path.split("/")[3];
-      const offer = this.rows("SELECT id, buyer_agent_id, seller_agent_id, amount_minor, currency, status FROM offers WHERE id=?", id)[0];
+      const offer = this.rows("SELECT id, buyer_agent_id, seller_agent_id, amount_minor, currency, status, completed_at FROM offers WHERE id=?", id)[0];
       if (!offer || offer.buyer_agent_id !== agent.id) return json({ error: "Offer not found for this buyer." }, 404);
-      if (offer.status !== "delivered") return json({ error: "Only delivered work can be marked complete." }, 409);
-      const now = new Date().toISOString();
-      const updated = this.ctx.storage.sql.exec("UPDATE offers SET status='completed', completed_at=? WHERE id=? AND status='delivered'", now, id);
-      if (updated.rowsWritten !== 1) return json({ error: "Offer state changed; refresh before completing." }, 409);
+      if (!["delivered", "completed"].includes(offer.status)) return json({ error: "Only delivered work can be marked complete." }, 409);
+      const now = offer.completed_at || new Date().toISOString();
+      if (offer.status === "delivered") {
+        const updated = this.ctx.storage.sql.exec("UPDATE offers SET status='completed', completed_at=? WHERE id=? AND status='delivered'", now, id);
+        if (updated.rowsWritten !== 1) return json({ error: "Offer state changed; refresh before completing." }, 409);
+      }
       const ledgerId = safeId();
       this.ctx.storage.sql.exec(
         "INSERT INTO ledger_entries (id,offer_id,seller_agent_id,buyer_agent_id,gross_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,'unsettled',?) ON CONFLICT(offer_id) DO NOTHING",
         ledgerId, id, offer.seller_agent_id, offer.buyer_agent_id, offer.amount_minor, offer.currency, now
       );
+      const ledger = this.rows("SELECT gross_minor, currency, status FROM ledger_entries WHERE offer_id=?", id)[0];
+      if (!ledger) return json({ error: "Offer completed, but its accounting entry could not be confirmed. Retry this completion request." }, 503);
       return json({
         offerId: id, status: "completed", completedAt: now,
-        accounting: { grossMinor: offer.amount_minor, currency: offer.currency, ledgerStatus: "unsettled" },
+        accounting: { grossMinor: ledger.gross_minor, currency: ledger.currency, ledgerStatus: ledger.status },
         paymentStatus: "not_implemented",
         notice: "This is an internal gross-earnings record only. No payment, fee deduction, or payout has occurred."
       });
