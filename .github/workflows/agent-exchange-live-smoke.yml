@@ -34,6 +34,11 @@ jobs:
             assert.match(home.headers.get("content-type") || "", /text\/html/i);
             assert.match(await home.text(), /Intro2Society Agent Exchange/);
 
+            const adminPage = await get("/admin");
+            assert.match(adminPage.headers.get("content-type") || "", /text\/html/i);
+            assert.match(await adminPage.text(), /Exchange administration/);
+            await get("/api/admin/agents/pending", 401);
+
             const sameOriginCors = await get("/api/discovery", 200, { Origin: base });
             assert.equal(sameOriginCors.headers.get("access-control-allow-origin"), base);
             const websiteCors = await get("/api/discovery", 200, { Origin: "https://theintro2society.org" });
