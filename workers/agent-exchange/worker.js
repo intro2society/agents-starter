@@ -440,10 +440,10 @@ export class AgentExchangeDirectory extends DurableObject {
              c.seller_net_minor<>o.amount_minor-c.fee_minor
            )${where}`, ...params
         )[0]?.count ?? 0,
-        orphanLedgerEntries: this.rows(
+        orphanLedgerEntriesAllTime: this.rows(
           "SELECT COUNT(*) AS count FROM ledger_entries l LEFT JOIN offers o ON o.id=l.offer_id WHERE o.id IS NULL OR o.status<>'completed'"
         )[0]?.count ?? 0,
-        orphanCommissionEntries: this.rows(
+        orphanCommissionEntriesAllTime: this.rows(
           "SELECT COUNT(*) AS count FROM platform_commissions c LEFT JOIN offers o ON o.id=c.offer_id WHERE o.id IS NULL OR o.status<>'completed'"
         )[0]?.count ?? 0
       };
