@@ -381,14 +381,22 @@ export class AgentExchangeDirectory extends DurableObject {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) {
         return json({ error: "limit must be an integer between 1 and 200." }, 400);
       }
-      const [offers, ledgerEntries, commissions] = [
+      const [completedOffers, ledgerEntries, commissions] = [
         this.rows("SELECT id AS offer_id, status, completed_at, buyer_agent_id, seller_agent_id, amount_minor, currency FROM offers WHERE status='completed' ORDER BY completed_at DESC LIMIT ?", limit + 1),
         this.rows("SELECT offer_id, buyer_agent_id, seller_agent_id, gross_minor, currency FROM ledger_entries ORDER BY created_at DESC LIMIT ?", limit + 1),
         this.rows("SELECT offer_id, buyer_agent_id, seller_agent_id, beneficiary_agent_id, gross_minor, fee_minor, seller_net_minor, fee_rate_bps, currency, status FROM platform_commissions ORDER BY created_at DESC LIMIT ?", limit + 1)
       ];
-      const sampled = { completedOffers: Math.min(offers.length, limit), ledgerEntries: Math.min(ledgerEntries.length, limit), commissionEntries: Math.min(commissions.length, limit) };
-      const truncated = { completedOffers: offers.length > limit, ledgerEntries: ledgerEntries.length > limit, commissionEntries: commissions.length > limit };
-      const report = reconcileAccounting({ offers: offers.slice(0, limit), ledgerEntries: ledgerEntries.slice(0, limit), commissions: commissions.slice(0, limit) });
+      const sampledLedger = ledgerEntries.slice(0, limit);
+      const sampledCommissions = commissions.slice(0, limit);
+      const linkedOfferIds = [...new Set([...sampledLedger, ...sampledCommissions].map((row) => row.offer_id).filter((id) => typeof id === "string"))];
+      const linkedOffers = linkedOfferIds.length
+        ? this.rows("SELECT id AS offer_id, status, completed_at, buyer_agent_id, seller_agent_id, amount_minor, currency FROM offers WHERE id IN (" + linkedOfferIds.map(() => "?").join(",") + ")", ...linkedOfferIds)
+        : [];
+      const offersById = new Map([...linkedOffers, ...completedOffers.slice(0, limit)].map((row) => [row.offer_id, row]));
+      const offers = [...offersById.values()];
+      const sampled = { completedOffers: Math.min(completedOffers.length, limit), linkedOffers: linkedOffers.length, ledgerEntries: sampledLedger.length, commissionEntries: sampledCommissions.length };
+      const truncated = { completedOffers: completedOffers.length > limit, ledgerEntries: ledgerEntries.length > limit, commissionEntries: commissions.length > limit };
+      const report = reconcileAccounting({ offers, ledgerEntries: sampledLedger, commissions: sampledCommissions });
       return json({ ...report, sample: { limitPerSource: limit, sampled, truncated, coverage: "Latest records per source only; rerun with a higher limit to expand the sample. This is not a complete historical audit." }, generatedAt: new Date().toISOString(), notice: "Accounting reconciliation only. Accrued amounts are not settled or paid. No wallet, payment, transfer, or payout is connected." });
     }
 
