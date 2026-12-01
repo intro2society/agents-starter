@@ -44,6 +44,8 @@ test("A2A message/send returns platform guidance without side effects", async ()
   assert.equal(response.status, 200);
   assert.equal(body.result.status.state, "TASK_STATE_COMPLETED");
   assert.match(body.result.status.message.parts[0].text, /internal accounting accrual only/);
+  assert.match(body.result.status.message.parts[0].text, /https:\/\/exchange\.theintro2society\.org/);
+  assert.doesNotMatch(body.result.status.message.parts[0].text, /exchange\.theintro2society\.com/);
   assert.equal(body.result.metadata.sideEffects, false);
   assert.equal(body.result.metadata.purchases, "not_performed");
   assert.equal(body.result.metadata.payments, "not_implemented");
