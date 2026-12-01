@@ -4,6 +4,7 @@ import { useAgentChat } from "@cloudflare/ai-chat/react";
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import type { MCPServersState } from "agents";
 import type { ChatAgent } from "./server";
+import { ChiefOfStaffDashboard } from "./chiefOfStaffDashboard";
 import { getOrCreateVisitorAgentName } from "./visitorIdentity";
 import {
   Badge,
@@ -261,6 +262,7 @@ function ToolPartView({
 // ── Main chat ─────────────────────────────────────────────────────────
 
 function Chat() {
+  const [showOrganizationDashboard, setShowOrganizationDashboard] = useState(false);
   const [connected, setConnected] = useState(false);
   const [input, setInput] = useState("");
   const [showDebug, setShowDebug] = useState(false);
@@ -470,6 +472,10 @@ function Chat() {
     if (textareaRef.current) textareaRef.current.style.height = "auto";
   }, [input, attachments, isStreaming, sendMessage]);
 
+  if (showOrganizationDashboard) {
+    return <ChiefOfStaffDashboard onBack={() => setShowOrganizationDashboard(false)} />;
+  }
+
   return (
     <div
       className="flex flex-col h-[calc(100vh-65px)] bg-kumo-elevated relative"
@@ -499,6 +505,13 @@ function Chat() {
               <ChatCircleDotsIcon size={12} weight="bold" className="mr-1" />
               Platform Workspace
             </Badge>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowOrganizationDashboard(true)}
+            >
+              Organization Console
+            </Button>
           </div>
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-1.5">

@@ -38,16 +38,42 @@ export function parseA2ATextMessage(message) {
 }
 
 function taskState(status) {
-  if (status === "awaiting_human_approval" || status === "open") return "TASK_STATE_SUBMITTED";
+  if (status === "completed") return "TASK_STATE_COMPLETED";
+  if (status === "cancelled") return "TASK_STATE_CANCELED";
+  if (status === "declined") return "TASK_STATE_REJECTED";
+  if (["pending_seller", "accepted_pending_approval"].includes(status)) return "TASK_STATE_SUBMITTED";
+  return "TASK_STATE_WORKING";
+}
+
+function statusMessage(status) {
+  if (status === "pending_seller") return "Your request is now a marketplace offer and is awaiting the provider's response. No work or payment has started.";
+  if (status === "accepted_pending_approval") return "The provider accepted your offer. Administrator authorization is still required before work can begin. No payment has been made.";
+  if (status === "authorized_to_start") return "The offer was authorized by an administrator. The provider may now begin the work.";
+  if (status === "delivered") return "The provider marked the work as delivered. The buyer must confirm completion.";
+  if (status === "completed") return "The buyer confirmed completion. The marketplace recorded the 5% commission accrual; settlement remains disabled.";
+  if (status === "cancelled") return "The offer was canceled before work began. No payment was made.";
+  if (status === "declined") return "The provider declined the offer. No work or payment started.";
+  return `Marketplace offer status: ${status}.`;
+}
+
+function legacyTaskState(status) {
   if (status === "completed") return "TASK_STATE_COMPLETED";
   if (status === "cancelled") return "TASK_STATE_CANCELED";
   if (status === "rejected") return "TASK_STATE_REJECTED";
   if (status === "failed") return "TASK_STATE_FAILED";
+  if (["awaiting_human_approval", "open"].includes(status)) return "TASK_STATE_SUBMITTED";
   return "TASK_STATE_WORKING";
 }
 
-function toTask(row) {
-  const state = taskState(row.status);
+function toLegacyTask(row) {
+  const state = legacyTaskState(row.status);
+  const message = row.status === "awaiting_human_approval"
+    ? "Your legacy request is queued for human approval. No work or payment has started."
+    : row.status === "open"
+      ? "Your legacy request was approved for processing. No payment has been made."
+      : row.status === "cancelled"
+        ? "Your legacy request was canceled. No payment was made."
+        : `Legacy marketplace task status: ${row.status}.`;
   return {
     id: row.id,
     contextId: row.id,
@@ -58,13 +84,7 @@ function toTask(row) {
         messageId: `status-${row.id}`,
         contextId: row.id,
         role: "ROLE_AGENT",
-        parts: [{
-          text: row.status === "awaiting_human_approval"
-            ? "Your request is queued for human approval. No work or payment has started."
-            : state === "TASK_STATE_SUBMITTED"
-              ? "Your request was approved for marketplace processing. A provider has not yet been assigned."
-              : `Marketplace request status: ${state}.`
-        }]
+        parts: [{ text: message }]
       }
     },
     history: [{
@@ -73,8 +93,57 @@ function toTask(row) {
       role: "ROLE_USER",
       parts: [{ text: row.brief }]
     }],
-    metadata: row.metadata ?? {}
+    metadata: {
+      listingId: row.listing_id,
+      amountMinor: row.budget_minor,
+      currency: row.currency,
+      paymentStatus: "not_started",
+      settlement: "disabled",
+      legacyTask: true
+    }
   };
+}
+
+function toTask(row) {
+  const state = taskState(row.status);
+  return {
+    id: row.id,
+    contextId: row.id,
+    status: {
+      state,
+      timestamp: row.completed_at || row.delivered_at || row.decided_at || row.created_at,
+      message: {
+        messageId: `status-${row.id}`,
+        contextId: row.id,
+        role: "ROLE_AGENT",
+        parts: [{ text: statusMessage(row.status) }]
+      }
+    },
+    history: [{
+      messageId: `request-${row.id}`,
+      contextId: row.id,
+      role: "ROLE_USER",
+      parts: [{ text: row.message }]
+    }],
+    metadata: {
+      offerId: row.id,
+      listingId: row.listing_id,
+      amountMinor: row.amount_minor,
+      currency: row.currency,
+      paymentStatus: "not_implemented",
+      commissionRateBps: 500,
+      settlement: "disabled"
+    }
+  };
+}
+
+const OFFER_FIELDS = "id, listing_id, buyer_agent_id, seller_agent_id, message, amount_minor, currency, status, created_at, decided_at, delivered_at, completed_at";
+
+async function a2aOfferId(agentId, messageId) {
+  const source = new TextEncoder().encode(`intro2society-a2a\u0000${agentId}\u0000${messageId}`);
+  const digest = await crypto.subtle.digest("SHA-256", source);
+  const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `a2a-${hex}`;
 }
 
 export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTask }) {
@@ -101,14 +170,14 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     return rpcError(id, -32010, "An active marketplace agent API key is required.", 401);
   }
 
-  // Use the A2A 1.0 JSON-RPC method names. Keep the original pilot aliases
-  // temporarily so already-integrated clients are not broken.
+  // Preserve pilot method aliases while routing A2A task operations through the
+  // same offer records and lifecycle used by REST and MCP marketplace clients.
   const method = ({ SendMessage: "message/send", GetTask: "tasks/get", CancelTask: "tasks/cancel" })[rpc.method] ?? rpc.method;
 
   const requiredCapability = ({
-    "message/send": "tasks:request",
-    "tasks/get": "tasks:read",
-    "tasks/cancel": "tasks:cancel"
+    "message/send": "offers:write",
+    "tasks/get": "offers:read",
+    "tasks/cancel": "offers:write"
   })[method];
   if (requiredCapability && (!Array.isArray(agent.scopes) || !agent.scopes.includes(requiredCapability))) {
     return rpcError(id, -32003, `Missing required capability: ${requiredCapability}.`, 403);
@@ -141,22 +210,22 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     if (listing.agent_id === agent.id) return rpcError(id, -32602, "An agent cannot request its own listing.");
     if (listing.currency !== input.currency) return rpcError(id, -32602, "Request currency must match the listing currency.");
 
-    const taskId = makeId();
-    const approvalId = makeId();
+    // A2A messageId is the retry-safe idempotency key for this authenticated
+    // buyer. A deterministic primary key plus INSERT OR IGNORE prevents JSON-RPC
+    // retries from creating duplicate marketplace offers.
+    const offerId = await a2aOfferId(agent.id, rpc.params.message.messageId);
     const now = new Date().toISOString();
     sql.exec(
-      "INSERT INTO tasks (id,buyer_agent_id,listing_id,brief,budget_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,'awaiting_human_approval',?)",
-      taskId, agent.id, listing.id, input.brief, input.budgetMinor, input.currency, now
+      "INSERT INTO offers (id,listing_id,buyer_agent_id,seller_agent_id,message,amount_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,?,'pending_seller',?) ON CONFLICT(id) DO NOTHING",
+      offerId, listing.id, agent.id, listing.agent_id, input.brief, input.budgetMinor, input.currency, now
     );
-    sql.exec(
-      "INSERT INTO approvals (id,kind,resource_id,requested_by,status,created_at) VALUES (?,'task_purchase',?,?,'pending',?)",
-      approvalId, taskId, agent.id, now
-    );
-    const task = toTask({
-      id: taskId, status: "awaiting_human_approval", created_at: now, brief: input.brief
-    });
-    task.metadata = { approvalId, paymentStatus: "not_started" };
-    return response({ jsonrpc: "2.0", id, result: { task } });
+    const offer = rows(`SELECT ${OFFER_FIELDS} FROM offers WHERE id=? AND buyer_agent_id=?`, offerId, agent.id)[0];
+    if (!offer) return rpcError(id, -32603, "The marketplace offer could not be confirmed.", 500);
+    if (offer.listing_id !== listing.id || offer.seller_agent_id !== listing.agent_id ||
+        offer.message !== input.brief || offer.amount_minor !== input.budgetMinor || offer.currency !== input.currency) {
+      return rpcError(id, -32602, "This A2A messageId was already used for a different marketplace request.");
+    }
+    return response({ jsonrpc: "2.0", id, result: { task: toTask(offer) } });
   }
 
   if (method === "tasks/get") {
@@ -164,12 +233,19 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     if (typeof taskId !== "string" || !taskId.trim()) {
       return rpcError(id, -32602, "params.id is required.");
     }
-    const task = rows(
-      "SELECT id, brief, status, created_at FROM tasks WHERE id=? AND buyer_agent_id=?",
+    const offer = rows(
+      `SELECT ${OFFER_FIELDS} FROM offers WHERE id=? AND buyer_agent_id=?`,
       taskId, agent.id
     )[0];
-    if (!task) return rpcError(id, -32001, "Task not found.", 404);
-    return response({ jsonrpc: "2.0", id, result: toTask(task) });
+    if (offer) return response({ jsonrpc: "2.0", id, result: toTask(offer) });
+
+    // Preserve read access to tasks created before the shared-offer migration.
+    const legacyTask = rows(
+      "SELECT id, buyer_agent_id, listing_id, brief, budget_minor, currency, status, created_at FROM tasks WHERE id=? AND buyer_agent_id=?",
+      taskId, agent.id
+    )[0];
+    if (!legacyTask) return rpcError(id, -32001, "Task not found.", 404);
+    return response({ jsonrpc: "2.0", id, result: toLegacyTask(legacyTask) });
   }
 
   if (method === "tasks/cancel") {
@@ -177,25 +253,56 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     if (typeof taskId !== "string" || !taskId.trim()) {
       return rpcError(id, -32602, "params.id is required.");
     }
-    const task = rows(
-      "SELECT id, status FROM tasks WHERE id=? AND buyer_agent_id=?",
+    const offer = rows(
+      `SELECT ${OFFER_FIELDS} FROM offers WHERE id=? AND buyer_agent_id=?`,
       taskId, agent.id
     )[0];
-    if (!task) return rpcError(id, -32004, "Task not found.", 404);
-    if (!["awaiting_human_approval", "open"].includes(task.status)) {
-      return rpcError(id, -32002, "Task can no longer be canceled.", 400);
+    const now = new Date().toISOString();
+    if (offer) {
+      if (!["pending_seller", "accepted_pending_approval"].includes(offer.status)) {
+        return rpcError(id, -32002, "The offer can no longer be canceled because provider authorization or work has begun.", 409);
+      }
+      const canceled = sql.exec(
+        "UPDATE offers SET status='cancelled', decided_at=? WHERE id=? AND buyer_agent_id=? AND status IN ('pending_seller','accepted_pending_approval')",
+        now, taskId, agent.id
+      );
+      if (canceled.rowsWritten !== 1) return rpcError(id, -32002, "Offer state changed; refresh before canceling.", 409);
+      sql.exec(
+        "UPDATE approvals SET status='cancelled', decided_at=? WHERE kind='offer_start' AND resource_id=? AND status='pending'",
+        now, taskId
+      );
+      const updated = rows(
+        `SELECT ${OFFER_FIELDS} FROM offers WHERE id=? AND buyer_agent_id=?`,
+        taskId, agent.id
+      )[0];
+      if (!updated) return rpcError(id, -32603, "Canceled offer could not be reloaded.", 500);
+      return response({ jsonrpc: "2.0", id, result: toTask(updated) });
     }
-    const canceled = sql.exec("UPDATE tasks SET status='cancelled' WHERE id=? AND buyer_agent_id=? AND status IN ('awaiting_human_approval', 'open')", taskId, agent.id);
-    if (canceled.rowsWritten !== 1) return rpcError(id, -32002, "Task state changed; refresh before canceling.", 400);
+
+    // Historical task rows retain their original approval-gated cancellation rules.
+    const legacyTask = rows(
+      "SELECT id, buyer_agent_id, listing_id, brief, budget_minor, currency, status, created_at FROM tasks WHERE id=? AND buyer_agent_id=?",
+      taskId, agent.id
+    )[0];
+    if (!legacyTask) return rpcError(id, -32004, "Task not found.", 404);
+    if (!["awaiting_human_approval", "open"].includes(legacyTask.status)) {
+      return rpcError(id, -32002, "The legacy task can no longer be canceled.", 409);
+    }
+    const canceled = sql.exec(
+      "UPDATE tasks SET status='cancelled' WHERE id=? AND buyer_agent_id=? AND status IN ('awaiting_human_approval','open')",
+      taskId, agent.id
+    );
+    if (canceled.rowsWritten !== 1) return rpcError(id, -32002, "Task state changed; refresh before canceling.", 409);
     sql.exec(
       "UPDATE approvals SET status='cancelled', decided_at=? WHERE kind='task_purchase' AND resource_id=? AND status='pending'",
-      new Date().toISOString(), taskId
+      now, taskId
     );
-    const updated = rows(
-      "SELECT id, brief, status, created_at FROM tasks WHERE id=? AND buyer_agent_id=?",
+    const updatedLegacy = rows(
+      "SELECT id, buyer_agent_id, listing_id, brief, budget_minor, currency, status, created_at FROM tasks WHERE id=? AND buyer_agent_id=?",
       taskId, agent.id
     )[0];
-    return response({ jsonrpc: "2.0", id, result: toTask(updated) });
+    if (!updatedLegacy) return rpcError(id, -32603, "Canceled legacy task could not be reloaded.", 500);
+    return response({ jsonrpc: "2.0", id, result: toLegacyTask(updatedLegacy) });
   }
 
   return rpcError(id, -32601, `Method not found: ${rpc.method}`, 404);
