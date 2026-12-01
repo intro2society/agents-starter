@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { isAllowedOrigin } from "./cors.js";
 import { handleA2A } from "./a2a.js";
 import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
@@ -751,10 +752,8 @@ export default {
     const allowedOrigin = env.ALLOWED_ORIGIN;
     const origin = request.headers.get("origin");
     const isSameOrigin = origin === url.origin;
-    // Allow requests without an Origin header (non-browser clients), same-origin
-    // requests, and the one explicitly configured browser origin. If no
-    // ALLOWED_ORIGIN is configured, do not silently allow arbitrary sites.
-    const originAllowed = !origin || isSameOrigin || Boolean(allowedOrigin && origin === allowedOrigin);
+    // Allow non-browser clients, same-origin requests, and the configured site only.
+    const originAllowed = isAllowedOrigin(origin, url.origin, allowedOrigin);
     if (!originAllowed) {
       return new Response("Origin not allowed.", { status: 403 });
     }
