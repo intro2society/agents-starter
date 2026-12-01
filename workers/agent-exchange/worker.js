@@ -776,7 +776,10 @@ export default {
         headers.set("access-control-allow-origin", origin);
         headers.set("access-control-allow-headers", "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version");
         headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
-        headers.append("vary", "Origin");
+        const vary = headers.get("vary");
+        if (!vary || !vary.split(",").some((value) => value.trim().toLowerCase() === "origin")) {
+          headers.set("vary", vary ? `${vary}, Origin` : "Origin");
+        }
       }
       return new Response(response.body, {
         status: response.status,
