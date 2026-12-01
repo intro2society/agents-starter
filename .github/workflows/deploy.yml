@@ -30,7 +30,9 @@ jobs:
 
       - name: Check out tested commit
         if: steps.credentials.outputs.available == 'true'
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 nosemgrep: yaml.github-actions.security.workflow-run-target-code-checkout.workflow-run-target-code-checkout -- job guard only permits successful push CI from this repository's main branch
+        # Safe: the job guard above accepts only successful push CI from this repository's main branch.
+        # nosemgrep: yaml.github-actions.security.workflow-run-target-code-checkout.workflow-run-target-code-checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
