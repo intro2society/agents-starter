@@ -18,11 +18,15 @@ The issuer and verified audience tag are supplied in `wrangler.jsonc`. The audie
 
 ## Cloudflare Access application
 
-Create a dedicated self-hosted Access application scoped only to:
+The dedicated self-hosted Access application has already been created:
 
-`theintro2society.org/api/chief-of-staff/*`
+- Application: `Intro2Society Chief of Staff`
+- Application ID: `1e3efeac-112e-461b-a0d3-17e32b8b76df`
+- Scope: `theintro2society.org/api/chief-of-staff/*`
+- Audience tag: `12c38ac8b97dbe9c061f3ab559b5a0ad44071c36214186d22b675d27c0fa4d73`
+- Current allow policy: Akeem's unique GitHub login only
 
-Use the existing Intro2Society identity providers. Its policy must allow only the explicitly approved team identities. Do not protect the entire website with this application; the scope must remain limited to the Chief of Staff API path.
+Do not create a duplicate application or expand its scope to the full website. The current Access application permits GitHub and Cloudflare identity providers, while its allow policy limits access to the explicitly approved administrator identity.
 
 The application audience tag must match `CHIEF_OF_STAFF_ACCESS_AUD`. The Worker independently validates the JWT signature against the Access issuer's published signing keys, issuer, audience, expiration, and not-before claims. It then maps the verified email to a role allowlist.
 
@@ -48,4 +52,4 @@ If the audience or administrator allowlist is absent, requests return HTTP 503. 
 6. Confirm viewers cannot write and operators cannot resolve approvals.
 7. Confirm the public website and existing sign-in flows still work.
 
-No production Access application or Worker variable is created by this source-code change. Activation is a separate configuration step.
+The Access application and administrator-only policy are already configured in Cloudflare. Production Worker role variables are not yet configured, and the new Worker code has not been deployed. Activation therefore remains pending; do not mark the workspace live until the role variables are configured and end-to-end login and authorization tests pass.
