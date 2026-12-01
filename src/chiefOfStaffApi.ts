@@ -131,6 +131,9 @@ export async function handleChiefOfStaffApiRequest(request: Request, env: Env): 
   const identity = await authenticate(request, environment);
   if (!identity) return jsonError("Authentication required.", 401);
   const parts = url.pathname.replace(/^\/api\/chief-of-staff\/?/, "").split("/").filter(Boolean);
+  if (request.method === "GET" && parts.length === 1 && parts[0] === "session") {
+    return Response.json({ role: identity.role }, { headers: { "Cache-Control": "no-store" } });
+  }
   const isDecision = parts[0] === "approvals" && parts.length === 3 && parts[2] === "decision";
   if (isDecision && identity.role !== "admin") return jsonError("Administrator role required.", 403);
   if (request.method !== "GET" && identity.role === "viewer") return jsonError("Operator role required.", 403);
