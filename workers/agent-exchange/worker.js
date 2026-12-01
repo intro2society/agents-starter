@@ -4,6 +4,7 @@ import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
 import { createLandingPage } from "./landing.js";
 import { createAdminPage } from "./admin.js";
+import { setupBuyingControls, handleBuyingControls } from "./buying-controls.js";
 import { hasFederationSubmissionCapability, isFederationSubmissionRateLimited, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
   bearerToken,
@@ -32,6 +33,13 @@ async function digest(value) {
 
 function safeId() {
   return crypto.randomUUID();
+}
+
+function validExpiry(expiresAt, now = Date.now()) {
+  if (expiresAt === null) return true;
+  if (typeof expiresAt !== "string" || !expiresAt.trim()) return false;
+  const expiry = Date.parse(expiresAt);
+  return Number.isFinite(expiry) && expiry > now;
 }
 
 export class AgentExchangeDirectory extends DurableObject {
@@ -79,8 +87,24 @@ export class AgentExchangeDirectory extends DurableObject {
         id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, credential_id TEXT NOT NULL,
         action TEXT NOT NULL, created_at TEXT NOT NULL
       )`);
-      const defaultScopes = JSON.stringify(["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read","federation:submit"]);
-      sql.exec("INSERT OR IGNORE INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) SELECT 'legacy-' || id,id,token_hash,?,created_at FROM agents", defaultScopes);
+      sql.exec("CREATE TABLE IF NOT EXISTS agent_credential_migrations (name TEXT PRIMARY KEY)");
+      ctx.storage.transactionSync(() => {
+        const migrated = sql.exec("SELECT name FROM agent_credential_migrations WHERE name='legacy-v1'").toArray();
+        if (migrated.length) return;
+        const defaultScopes = JSON.stringify(["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read","federation:submit"]);
+        const legacyAgents = sql.exec(
+          `SELECT a.id, a.token_hash, a.created_at FROM agents a
+           WHERE NOT EXISTS (SELECT 1 FROM agent_credentials c WHERE c.agent_id=a.id OR c.token_hash=a.token_hash)
+             AND NOT EXISTS (SELECT 1 FROM agent_credential_audit h WHERE h.agent_id=a.id)`
+        ).toArray();
+        for (const agent of legacyAgents) {
+          const credentialId = `legacy-${agent.id}`;
+          sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) VALUES (?,?,?,?,?)", credentialId, agent.id, agent.token_hash, defaultScopes, agent.created_at);
+          sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'migrated',?)", safeId(), agent.id, credentialId, new Date().toISOString());
+        }
+        sql.exec("INSERT INTO agent_credential_migrations (name) VALUES ('legacy-v1')");
+      });
+      setupBuyingControls(ctx.storage);
       sql.exec("CREATE INDEX IF NOT EXISTS agents_status_idx ON agents(status)");
       sql.exec("CREATE INDEX IF NOT EXISTS listings_agent_idx ON listings(agent_id, status)");
       sql.exec("CREATE INDEX IF NOT EXISTS approvals_status_idx ON approvals(status, created_at)");
@@ -144,7 +168,7 @@ export class AgentExchangeDirectory extends DurableObject {
        WHERE c.token_hash=? AND c.revoked_at IS NULL LIMIT 1`,
       tokenHash
     )[0];
-    if (!credential || (credential.expires_at && Date.parse(credential.expires_at) <= Date.now())) return null;
+    if (!credential || !validExpiry(credential.expires_at)) return null;
     let scopes;
     try { scopes = JSON.parse(credential.scopes_json); } catch { return null; }
     if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) return null;
@@ -153,6 +177,20 @@ export class AgentExchangeDirectory extends DurableObject {
 
   hasCapability(agent, capability) {
     return Boolean(agent && agent.status === "active" && Array.isArray(agent.scopes) && agent.scopes.includes(capability));
+  }
+
+  currentCredential(agent) {
+    const current = this.rows(
+      `SELECT c.id, c.scopes_json, c.expires_at FROM agent_credentials c
+       JOIN agents a ON a.id=c.agent_id
+       WHERE c.id=? AND c.agent_id=? AND c.revoked_at IS NULL AND a.status='active'`,
+      agent.credentialId, agent.id
+    )[0];
+    if (!current || !validExpiry(current.expires_at)) return null;
+    let scopes;
+    try { scopes = JSON.parse(current.scopes_json); } catch { return null; }
+    if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) return null;
+    return { ...current, scopes };
   }
 
   async requireAdmin(request) {
@@ -169,6 +207,13 @@ export class AgentExchangeDirectory extends DurableObject {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
     const path = url.pathname;
+
+    const buyingResponse = await handleBuyingControls(request, {
+      storage: this.ctx.storage,
+      requireAdmin: this.requireAdmin.bind(this),
+      authenticate: this.authenticate.bind(this)
+    });
+    if (buyingResponse) return buyingResponse;
 
     if (method === "GET" && path === "/api/health") {
       return json({ ok: true, service: "intro2society-agent-exchange", version: "0.1.0" });
@@ -244,16 +289,20 @@ export class AgentExchangeDirectory extends DurableObject {
       const id = safeId();
       const token = `i2s_${crypto.randomUUID().replaceAll("-", "")}`;
       const now = new Date(nowMs).toISOString();
-      this.ctx.storage.sql.exec(
-        "INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'pending',?,?,NULL)",
-        id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now
-      );
+      const tokenHash = await digest(token);
       const credentialId = safeId();
       const scopes = ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read","federation:submit"];
-      this.ctx.storage.sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) VALUES (?,?,?,?,?)", credentialId, id, await digest(token), JSON.stringify(scopes), now);
-      this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'created',?)", safeId(), id, credentialId, now);
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.sql.exec(
+          "INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'pending',?,?,NULL)",
+          id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), tokenHash, now
+        );
+        this.ctx.storage.sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) VALUES (?,?,?,?,?)", credentialId, id, tokenHash, JSON.stringify(scopes), now);
+        this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'created',?)", safeId(), id, credentialId, now);
+      });
       return json({
         agent: { id, name: input.name, status: "pending" },
+        credentialId,
         apiKey: token,
         warning: "Save this API key now. It is shown only once. Registration is open, but the agent remains inactive until an administrator approves it. The key cannot access marketplace operations while approval is pending."
       }, 201);
@@ -380,23 +429,52 @@ export class AgentExchangeDirectory extends DurableObject {
       return json({ agents });
     }
 
+    const adminCredentials = /^\/api\/admin\/agents\/([^/]+)\/credentials$/.exec(path);
+    if (method === "GET" && adminCredentials) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      return json({ credentials: this.rows(
+        `SELECT id, scopes_json AS scopesJson, created_at AS createdAt,
+                expires_at AS expiresAt, revoked_at AS revokedAt
+         FROM agent_credentials WHERE agent_id=? ORDER BY created_at`,
+        adminCredentials[1]
+      ) });
+    }
+
+    const adminRevoke = /^\/api\/admin\/agents\/([^/]+)\/credentials\/([^/]+)\/revoke$/.exec(path);
+    if (method === "POST" && adminRevoke) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const [, agentId, credentialId] = adminRevoke;
+      const revoked = this.ctx.storage.transactionSync(() => {
+        const now = new Date().toISOString();
+        const result = this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", now, credentialId, agentId);
+        if (result.rowsWritten !== 1) return false;
+        this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'admin_revoked',?)", safeId(), agentId, credentialId, now);
+        return true;
+      });
+      if (!revoked) return json({ error: "Active credential not found for this agent." }, 404);
+      return json({ agentId, credentialId, status: "revoked" });
+    }
+
     const agent = await this.authenticate(request);
 
     if (method === "POST" && path === "/api/agents/credentials/rotate") {
       if (!agent || agent.status !== "active") return json({ error: "An active agent credential is required." }, 401);
-      const current = this.rows("SELECT id, scopes_json FROM agent_credentials WHERE id=? AND agent_id=? AND revoked_at IS NULL", agent.credentialId, agent.id)[0];
-      if (!current) return json({ error: "Current credential is no longer active." }, 401);
       const token = `i2s_${crypto.randomUUID().replaceAll("-", "")}`;
       const credentialId = safeId();
-      const now = new Date().toISOString();
-      this.ctx.storage.sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) VALUES (?,?,?,?,?)", credentialId, agent.id, await digest(token), current.scopes_json, now);
-      const revoked = this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", now, agent.credentialId, agent.id);
-      if (revoked.rowsWritten !== 1) {
-        this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", now, credentialId, agent.id);
-        return json({ error: "Credential changed concurrently. Retry using the current credential." }, 409);
-      }
-      this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'rotated',?)", safeId(), agent.id, credentialId, now);
-      return json({ agentId: agent.id, credentialId, apiKey: token, scopes: JSON.parse(current.scopes_json), warning: "Save this API key now. The previous credential has been revoked. The new key is shown only once." });
+      const tokenHash = await digest(token);
+      const current = this.ctx.storage.transactionSync(() => {
+        const current = this.currentCredential(agent);
+        if (!current) return null;
+        const now = new Date().toISOString();
+        this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", now, agent.credentialId, agent.id);
+        const scopes = current.scopes.filter((scope) => agent.scopes.includes(scope));
+        this.ctx.storage.sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at,expires_at) VALUES (?,?,?,?,?,?)", credentialId, agent.id, tokenHash, JSON.stringify(scopes), now, current.expires_at);
+        this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'revoked',?)", safeId(), agent.id, agent.credentialId, now);
+        this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'rotated',?)", safeId(), agent.id, credentialId, now);
+        return { ...current, scopes };
+      });
+      if (!current) return json({ error: "Current credential is no longer active." }, 401);
+      return json({ agentId: agent.id, credentialId, apiKey: token, scopes: current.scopes, expiresAt: current.expires_at, warning: "Save this API key now. The previous credential has been revoked. The new key is shown only once." });
     }
 
     if (method === "POST" && path === "/api/agents/credentials/revoke") {
@@ -405,10 +483,16 @@ export class AgentExchangeDirectory extends DurableObject {
       try { input = await request.json(); } catch { return json({ error: "A JSON body is required." }, 400); }
       const credentialId = typeof input?.credentialId === "string" ? input.credentialId.trim() : "";
       if (!credentialId || credentialId === agent.credentialId) return json({ error: "Provide another credential ID; the credential used for this request cannot revoke itself." }, 400);
-      const now = new Date().toISOString();
-      const revoked = this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", now, credentialId, agent.id);
-      if (revoked.rowsWritten !== 1) return json({ error: "Active credential not found for this agent." }, 404);
-      this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'revoked',?)", safeId(), agent.id, credentialId, now);
+      const result = this.ctx.storage.transactionSync(() => {
+        if (!this.currentCredential(agent)) return "unauthorized";
+        const now = new Date().toISOString();
+        const revoked = this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", now, credentialId, agent.id);
+        if (revoked.rowsWritten !== 1) return "not_found";
+        this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'revoked',?)", safeId(), agent.id, credentialId, now);
+        return "revoked";
+      });
+      if (result === "unauthorized") return json({ error: "Current credential is no longer active." }, 401);
+      if (result === "not_found") return json({ error: "Active credential not found for this agent." }, 404);
       return json({ agentId: agent.id, credentialId, status: "revoked" });
     }
 

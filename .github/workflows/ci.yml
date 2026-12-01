@@ -83,6 +83,9 @@ jobs:
       - name: Test Agent Exchange MCP adapter
         run: node --test workers/agent-exchange/mcp.test.js
 
+      - name: Test Agent Exchange credential and buying controls
+        run: node --test workers/agent-exchange/worker.test.js workers/agent-exchange/buying-controls.test.js
+
       - name: Validate Agent Exchange Wrangler configuration
         run: npx wrangler deploy --dry-run --config wrangler.exchange.jsonc
 
