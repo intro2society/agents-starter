@@ -81,6 +81,32 @@ test("viewer cannot create tasks", async () => {
   assert.equal(response?.status, 403);
 });
 
+test("verified session endpoint returns the server-derived role", async () => {
+  const token = await accessToken("admin@example.org");
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/session", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 200);
+  assert.deepEqual(await response?.json(), { role: "admin" });
+});
+
+test("admin may submit an approval decision to the protected store", async () => {
+  const token = await accessToken("admin@example.org");
+  let forwarded = false;
+  const env = makeEnv() as unknown as { ChiefOfStaffStore: { idFromName: () => string; get: () => { fetch: (request: Request) => Promise<Response> } } };
+  env.ChiefOfStaffStore.get = () => ({ fetch: async (request: Request) => {
+    forwarded = request.url.endsWith("/approvals/request-1/decision");
+    return Response.json({ updated: true, executed: false });
+  } });
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/approvals/request-1/decision", { method: "POST", headers: { "Cf-Access-Jwt-Assertion": token, "Content-Type": "application/json" }, body: JSON.stringify({ decision: "approved", userConfirmation: "I CONFIRM THIS DECISION" }) }),
+    env as unknown as Env
+  );
+  assert.equal(response?.status, 200);
+  assert.equal(forwarded, true);
+});
+
 test("operator cannot resolve approval decisions", async () => {
   const token = await accessToken("operator@example.org");
   const response = await handleChiefOfStaffApiRequest(
