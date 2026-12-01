@@ -389,7 +389,7 @@ export class AgentExchangeDirectory extends DurableObject {
           c.gross_minor AS commissionGrossMinor, c.fee_minor AS feeMinor,
           c.seller_net_minor AS sellerNetMinor, c.fee_rate_bps AS feeRateBps,
           c.currency AS commissionCurrency, c.status AS commissionStatus,
-          c.beneficiary_agent_id AS beneficiaryAgentId, beneficiary.name AS beneficiaryAgentName,
+          c.beneficiary_agent_id AS beneficiaryAgentId, beneficiary.name AS beneficiaryAgentName, beneficiary.status AS beneficiaryAgentStatus,
           c.created_at AS commissionCreatedAt
          FROM offers o
          LEFT JOIN agents buyer ON buyer.id=o.buyer_agent_id
