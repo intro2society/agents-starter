@@ -31,3 +31,7 @@ A future authenticated chat-to-organization integration must pass a verifiable A
 4. Deploy only with explicit production deployment authorization.
 5. Have the designated administrator sign in through the individual GitHub identity.
 6. Verify unauthenticated and unlisted identities are denied, and verify authorized reads/writes.
+
+## Dependency security verification
+
+On 2026-12-01, the repository dependency update workflow upgraded the locked cross-spawn package from 7.0.6 to 7.1.2, beyond the vendor's fixed 7.1.0 release for GHSA-ghv9-86vm-4v8m. The post-update npm audit reported zero vulnerabilities. The same workflow completed formatting, type-checking, automated tests, and the application build successfully. This is a point-in-time verification; rerun the dependency audit as part of ongoing maintenance.
