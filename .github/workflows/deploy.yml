@@ -2,6 +2,9 @@ name: Deploy agent-starter
 
 on:
   workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: false
   workflow_dispatch:
 
 permissions:
