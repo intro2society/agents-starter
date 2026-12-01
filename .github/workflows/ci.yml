@@ -165,3 +165,10 @@ jobs:
             git commit -m "security: update vulnerable dependencies"
             git push origin HEAD:"$GITHUB_HEAD_REF"
           fi
+
+  deploy:
+    name: Deploy after validated main push
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit
