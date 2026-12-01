@@ -98,7 +98,7 @@ test("verified session endpoint returns the server-derived role", async () => {
 
 test("viewer can read service health without receiving write access", async () => {
   let checkedUrl = "";
-  let checkedSignal: AbortSignal | null = null;
+  let checkedSignal: unknown = null;
   const env = makeEnv() as unknown as {
     INTRO2SOCIETY_HUB: { fetch: (input: RequestInfo | URL) => Promise<Response> };
   };
