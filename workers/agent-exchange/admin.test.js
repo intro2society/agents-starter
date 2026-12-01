@@ -40,3 +40,10 @@ test("admin console previews beneficiary identity and historical amounts before 
   assert.match(html, /Verify the agent identity/);
   assert.match(html, /ASSIGN 5% COMMISSION/);
 });
+
+test("admin console displays the beneficiary assignment audit history", () => {
+  const html = createAdminPage();
+  assert.match(html, /\/api\/admin\/platform-fee\/audit/);
+  assert.match(html, /Beneficiary assignment audit/);
+  assert.match(html, /does not represent a payment/);
+});
