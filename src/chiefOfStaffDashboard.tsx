@@ -14,6 +14,16 @@ type Task = {
   created_at: string;
   updated_at: string;
 };
+type Activity = {
+  id: string;
+  actor: string;
+  action: string;
+  entity_type: "task" | "approval";
+  entity_id: string;
+  summary: string;
+  created_at: string;
+};
+
 type Approval = {
   id: string;
   action: string;
@@ -58,6 +68,7 @@ function prettyStatus(status: string) {
 export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [activity, setActivity] = useState<Activity[]>([]);
   const [role, setRole] = useState<"viewer" | "operator" | "admin" | null>(null);
   const [decisionInputs, setDecisionInputs] = useState<Record<string, { decision: "approved" | "rejected"; confirmation: string }>>({});
   const [loading, setLoading] = useState(true);
@@ -83,6 +94,7 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
       ]);
       setTasks(taskData.tasks);
       setApprovals(approvalData.approvals);
+      setActivity(activityData.activity);
       setRole(session.role);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load organization records.");
@@ -212,6 +224,27 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
                   <div className="mt-1 text-[10px] uppercase tracking-[.16em] text-white/40">{label}</div>
                 </div>
               ))}
+            </section>
+
+            <section className="mt-7 rounded-3xl border border-white/10 bg-[#171914] p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div><p className="text-[10px] uppercase tracking-[.2em] text-sky-200/65">Accountability</p><h2 className="mt-1 text-xl font-semibold">Recent activity</h2></div>
+                <span className="text-xs text-white/40">Latest {Math.min(activity.length, 100)} records</span>
+              </div>
+              <div className="mt-4 divide-y divide-white/10">
+                {activity.length === 0 && <p className="py-4 text-sm text-white/45">No organization activity has been recorded yet. New task and approval changes will appear here.</p>}
+                {activity.slice(0, 50).map((item) => (
+                  <article key={item.id} className="flex flex-wrap items-start justify-between gap-2 py-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-white/85">{item.summary}</p>
+                      <p className="mt-1 text-[10px] uppercase tracking-[.12em] text-white/40">{item.action.replaceAll(".", " ").replaceAll("_", " ")} · {item.entity_type}</p>
+                      <p className="mt-1 text-xs text-white/45">By {item.actor}</p>
+                    </div>
+                    <time className="shrink-0 text-[10px] text-white/35" dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>
+                  </article>
+                ))}
+              </div>
+              <p className="mt-3 text-[10px] leading-5 text-white/30">This history records changes made through the organization API. It is not proof that a task was executed or an external action occurred.</p>
             </section>
 
             <section className="mt-7 grid gap-6 lg:grid-cols-[1.15fr_.85fr]">
