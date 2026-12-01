@@ -751,7 +751,10 @@ export default {
     const allowedOrigin = env.ALLOWED_ORIGIN;
     const origin = request.headers.get("origin");
     const isSameOrigin = origin === url.origin;
-    const originAllowed = !origin || !allowedOrigin || origin === allowedOrigin || isSameOrigin;
+    // Allow requests without an Origin header (non-browser clients), same-origin
+    // requests, and the one explicitly configured browser origin. If no
+    // ALLOWED_ORIGIN is configured, do not silently allow arbitrary sites.
+    const originAllowed = !origin || isSameOrigin || Boolean(allowedOrigin && origin === allowedOrigin);
     if (!originAllowed) {
       return new Response("Origin not allowed.", { status: 403 });
     }
@@ -759,10 +762,11 @@ export default {
       return new Response(null, {
         status: 204,
         headers: {
-          "access-control-allow-origin": origin && originAllowed ? origin : (allowedOrigin || "*"),
+          ...(origin && originAllowed ? { "access-control-allow-origin": origin } : {}),
           "access-control-allow-methods": "GET, POST, OPTIONS",
           "access-control-allow-headers": "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version",
-          "access-control-max-age": "86400"
+          "access-control-max-age": "86400",
+          "vary": "Origin"
         }
       });
     }
