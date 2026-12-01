@@ -771,6 +771,8 @@ export default {
     const withCors = (response) => {
       const headers = new Headers(response.headers);
       if (origin && originAllowed) {
+        // Exact origin validation is enforced above by isAllowedOrigin before this echo.
+        // nosemgrep: javascript.express.security.cors-misconfiguration.cors-misconfiguration
         headers.set("access-control-allow-origin", origin);
         headers.set("access-control-allow-headers", "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version");
         headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
