@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   check:
-    if: github.head_ref != 'security/dependency-update-pr' || github.actor == 'github-actions[bot]'
+    if: !startsWith(github.head_ref, 'security/dependency-update-pr') || github.actor == 'github-actions[bot]'
     name: TypeScript, lint, format, tests, and build
     runs-on: ubuntu-latest
     steps:
@@ -105,7 +105,7 @@ jobs:
         run: npx vite build
 
   dependency_update:
-    if: github.event_name == 'pull_request' && github.head_ref == 'security/dependency-update-pr' && github.actor != 'github-actions[bot]'
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'security/dependency-update-pr') && github.actor != 'github-actions[bot]'
     name: Apply safe dependency updates
     runs-on: ubuntu-latest
     permissions:
