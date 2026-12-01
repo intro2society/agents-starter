@@ -42,6 +42,12 @@ Optional semantic long-term memory is integrated through Mem0 Platform. To activ
 
 The AI Workspace uses Cloudflare Browser Run for public-page reading and bounded same-origin website crawling. It does not bypass robots restrictions, logins, paywalls, or CAPTCHAs. Website content is treated as untrusted reference material.
 
+## Read public research documents
+
+The research agent can read public HTTPS PDFs, Word and Excel files, OpenDocument files, CSV, XML, JSON, Markdown, and plain text through the Agents SDK's document-aware fetch pipeline. It returns bounded 12,000-character windows and supports continuation offsets for longer documents. Requests are limited to 2 MB, 20 seconds, and three redirects. The tool does not use browser cookies or login sessions, and it rejects private/local hosts and unsupported file extensions. Document contents remain untrusted evidence.
+
+This uses the existing Workers AI binding and adds no API key, external account, or production configuration. Cloudflare states that most Markdown conversions are free; image conversion can invoke inference, so this tool deliberately does not accept image URLs.
+
 ## Configure web search
 
 In Cloudflare, open **Workers & Pages → agent-starter → Settings → Variables and Secrets**. Add a secret named:
@@ -65,8 +71,10 @@ AI_TASK_MODEL
 
 Defaults used when not set:
 
-- `AI_CHAT_MODEL` → `@cf/deepseek-ai/deepseek-v4.1-flash-1017`
+- `AI_CHAT_MODEL` → `@cf/zai-org/glm-4.7-flash`
 - `AI_TASK_MODEL` → `@cf/google/gemma-4-26b-a4b-it`
+
+Cloudflare's newer frontier options, including DeepSeek V4.1 Flash and GLM-5.3, require a Workers Paid plan or prepaid AI Gateway credits. Keep the current defaults unless the account owner explicitly approves the billing change and a measured model comparison justifies it.
 
 ## Health endpoint
 
