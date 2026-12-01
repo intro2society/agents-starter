@@ -91,7 +91,6 @@
   },
   "vars": {
     "CHIEF_OF_STAFF_ACCESS_ISSUER": "https://intro2society.cloudflareaccess.com",
-    "CHIEF_OF_STAFF_ACCESS_AUD": "12c38ac8b97dbe9c061f3ab559b5a0ad44071c36214186d22b675d27c0fa4d73",
-    "CHIEF_OF_STAFF_ADMIN_EMAILS": "intro2society@icloud.com"
+    "CHIEF_OF_STAFF_ACCESS_AUD": "12c38ac8b97dbe9c061f3ab559b5a0ad44071c36214186d22b675d27c0fa4d73"
   }
 }
