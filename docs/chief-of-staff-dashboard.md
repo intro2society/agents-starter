@@ -51,3 +51,11 @@ Task owner values are role categories, not assigned individual people. The dashb
 The shared Durable Object records activity entries when tasks are created, task statuses change, approval requests are submitted, and administrators record approval decisions. Each entry stores the actor derived from the verified Cloudflare Access JWT, a bounded action code, entity type and ID, a short summary, and a timestamp. The dashboard displays the latest 50 entries from a bounded history that retains at most 5,000 records, pruning the oldest entries as new activity is recorded.
 
 Activity history is read-only through the API and is available to all authorized roles, including viewers. No dashboard endpoint exposes update or delete operations for activity entries. The log records actions performed through this organization API; it is not a tamper-proof compliance archive, and it does not prove that work or external actions were executed.
+
+## Connected service operations panel
+
+The dashboard exposes a read-only `GET /api/chief-of-staff/services` endpoint for authenticated viewer, operator, and administrator roles. The endpoint calls the existing `INTRO2SOCIETY_HUB` service binding and its `/__hub/check` health route; it does not call public service URLs or introduce new infrastructure.
+
+The dashboard displays the health result and HTTP status for the Business Research Agent, Probate Portal, Community Blackboard, and Probate Opportunity Scraper. If the service-hub binding is missing, the health response is invalid, or the call fails, the panel reports that health could not be verified rather than presenting a false healthy state.
+
+The health result is a point-in-time endpoint check, not proof that all business workflows, scheduled jobs, external integrations, or data pipelines are functioning. The endpoint is read-only and does not trigger jobs, change Worker configuration, or deploy services.
