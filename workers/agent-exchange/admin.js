@@ -135,7 +135,8 @@ async function loadAll(){
     ]);
     renderAgents(agents.agents||[]);
     renderApprovals(approvals.approvals||[]);
-    feeSummary.textContent="Rate: "+fee.feePercent+"% · Beneficiary: "+(fee.beneficiaryAgentName||"Not assigned")+" · Money movement: "+fee.moneyMovement;
+    const unassignedCount=(reconciliation.totalsByCurrency||[]).reduce((sum,item)=>sum+(item.unassignedCommissionCount||0),0);
+    feeSummary.textContent="Rate: "+fee.feePercent+"% · Beneficiary: "+(fee.beneficiaryAgentName||"Not assigned")+" · Unassigned historical accruals: "+unassignedCount+" · Money movement: "+fee.moneyMovement;
     beneficiarySelect.replaceChildren();
     for(const agent of (active.agents||[])){
       const option=el("option",agent.name);option.value=agent.id;beneficiarySelect.append(option);
@@ -175,7 +176,9 @@ document.getElementById("refresh-reconciliation").addEventListener("click",loadA
 document.getElementById("set-beneficiary").addEventListener("click",async()=>{
   const agentId=beneficiarySelect.value;
   if(!agentId){setStatus("Register and approve an active platform agent before assigning the commission beneficiary.",true);return;}
-  try{const result=await api("/api/admin/platform-fee/beneficiary",{method:"POST",body:JSON.stringify({agentId})});setStatus("Commission beneficiary set to "+result.beneficiaryAgentName+".");await loadAll();}
+  const confirmation=window.prompt("This assigns ALL currently unassigned historical 5% commission accruals to the selected active agent. No money moves. Type exactly ASSIGN 5% COMMISSION to continue.");
+  if(confirmation!=="ASSIGN 5% COMMISSION"){setStatus("Beneficiary assignment cancelled; no accounting records changed.");return;}
+  try{const result=await api("/api/admin/platform-fee/beneficiary",{method:"POST",body:JSON.stringify({agentId,confirmation})});setStatus("Commission beneficiary set to "+result.beneficiaryAgentName+". Historical accruals assigned: "+result.previouslyUnassignedCommissionsAssigned+". No money moved.");await loadAll();}
   catch(error){setStatus(error.message,true);}
 });
 </script>
