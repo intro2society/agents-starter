@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   smoke:
-    if: github.event.pull_request.head.ref == 'ops/agent-exchange-live-smoke-domain'
+    # This job performs GET-only checks against public production endpoints; no secrets or writes are used.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     name: Verify public Agent Exchange endpoints
     runs-on: ubuntu-latest
     steps:
