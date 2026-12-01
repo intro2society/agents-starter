@@ -3,6 +3,7 @@ import type { ChiefOfStaffStore } from "./chiefOfStaffStore";
 type Role = "viewer" | "operator" | "admin";
 type AccessEnvironment = Env & {
   ChiefOfStaffStore: DurableObjectNamespace<ChiefOfStaffStore>;
+  INTRO2SOCIETY_HUB?: Fetcher;
   CHIEF_OF_STAFF_ACCESS_AUD?: string;
   CHIEF_OF_STAFF_ACCESS_ISSUER?: string;
   CHIEF_OF_STAFF_ADMIN_EMAILS?: string;
@@ -133,6 +134,23 @@ export async function handleChiefOfStaffApiRequest(request: Request, env: Env): 
   const parts = url.pathname.replace(/^\/api\/chief-of-staff\/?/, "").split("/").filter(Boolean);
   if (request.method === "GET" && parts.length === 1 && parts[0] === "session") {
     return Response.json({ role: identity.role }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (request.method === "GET" && parts.length === 1 && parts[0] === "services") {
+    if (!environment.INTRO2SOCIETY_HUB) return jsonError("Service hub binding is not configured.", 503);
+    try {
+      const health = await environment.INTRO2SOCIETY_HUB.fetch("https://internal.invalid/__hub/check");
+      const contentType = health.headers.get("content-type") ?? "";
+      if (!contentType.includes("application/json")) return jsonError("Service hub returned an invalid health response.", 502);
+      const payload = await health.json() as { ok?: unknown; services?: unknown };
+      if (!payload.services || typeof payload.services !== "object") return jsonError("Service hub returned an incomplete health response.", 502);
+      return Response.json({
+        ok: payload.ok === true,
+        services: payload.services,
+        checkedAt: new Date().toISOString()
+      }, { headers: { "Cache-Control": "no-store" } });
+    } catch {
+      return jsonError("Service hub health check failed.", 502);
+    }
   }
   const isDecision = parts[0] === "approvals" && parts.length === 3 && parts[2] === "decision";
   if (isDecision && identity.role !== "admin") return jsonError("Administrator role required.", 403);
