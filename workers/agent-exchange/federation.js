@@ -4,6 +4,11 @@ const A2A_VERSION = "1.0";
 export function hasFederationSubmissionCapability(agent) {
   return Boolean(agent && agent.status === "active" && Array.isArray(agent.scopes) && agent.scopes.includes("federation:submit"));
 }
+
+/** Fixed-window federation queue limit; invalid counters fail closed. */
+export function isFederationSubmissionRateLimited(attempts, limit = 5) {
+  return !Number.isSafeInteger(attempts) || !Number.isSafeInteger(limit) || limit < 1 || attempts > limit;
+}
 export function normalizeAllowedHostname(value) {
   if (typeof value !== "string") throw new Error("hostname must be text.");
   const hostname = value.trim().toLowerCase();
