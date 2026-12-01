@@ -17,6 +17,7 @@ export function analyzeCommissionEntry(row) {
       issues.push("commission_mismatch");
     }
     if (!row.beneficiaryAgentId) issues.push("beneficiary_unassigned");
+    else if (row.beneficiaryAgentStatus !== "active") issues.push("beneficiary_inactive");
   }
   return {
     ...row,
