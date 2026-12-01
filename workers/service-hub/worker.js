@@ -17,6 +17,9 @@ export function resolveService(pathname, hostname = "theintro2society.org") {
   if (pathname === "/api/probate-search") {
     return "AGENT_STARTER";
   }
+  if (pathname === "/api/probate-directory") {
+    return "PROBATE_SCRAPER";
+  }
   return null;
 }
 
@@ -100,6 +103,10 @@ export default {
       });
     }
 
+    if (url.pathname === "/api/probate-directory" && request.method !== "GET") {
+      return new Response("Method not allowed", { status: 405, headers: { Allow: "GET" } });
+    }
+
     const bindingName = resolveService(url.pathname, url.hostname);
     if (!bindingName) {
       return new Response("Not found", { status: 404 });
@@ -115,9 +122,9 @@ export default {
     try {
       const forwardedHeaders = new Headers(request.headers);
       forwardedHeaders.set("X-Request-Id", requestId);
-      const forwardedRequest = new Request(request, {
-        headers: forwardedHeaders
-      });
+      const forwardedRequest = url.pathname === "/api/probate-directory"
+        ? new Request(new URL("/api/states", request.url), { headers: forwardedHeaders })
+        : new Request(request, { headers: forwardedHeaders });
       const response = await service.fetch(forwardedRequest);
       const durationMs = Date.now() - startedAt;
       const headers = new Headers(response.headers);
