@@ -61,6 +61,11 @@ label{display:block;margin:10px 0 6px;color:#cbd5e1}
       </div>
     </section>
     <section class="panel">
+      <div class="row"><h2>Beneficiary assignment audit</h2><button id="refresh-fee-audit" class="secondary" type="button">Refresh audit</button></div>
+      <p class="muted">Records the accounting attribution changes, including prior and new beneficiary IDs, currency totals, and time. It does not represent a payment.</p>
+      <div id="beneficiary-audit" class="muted">No assignment events loaded.</div>
+    </section>
+    <section class="panel">
       <div class="row"><h2>Commission reconciliation</h2><button id="refresh-reconciliation" class="secondary" type="button">Run read-only report</button></div>
       <p class="muted">Cross-checks completed offers against accounting records. Totals remain separated by currency. This report does not collect, transfer, settle, or pay money.</p>
       <div id="reconciliation-summary" class="muted">Run the report after connecting.</div>
@@ -77,6 +82,7 @@ const pendingApprovals=document.getElementById("pending-approvals");
 const feeSummary=document.getElementById("fee-summary");
 const commissionLedger=document.getElementById("commission-ledger");
 const beneficiarySelect=document.getElementById("fee-beneficiary");
+const beneficiaryAudit=document.getElementById("beneficiary-audit");
 const reconciliationSummary=document.getElementById("reconciliation-summary");
 const reconciliationEntries=document.getElementById("reconciliation-entries");
 function el(tag,text,className){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(className)n.className=className;return n;}
@@ -131,7 +137,8 @@ async function loadAll(){
       api("/api/admin/platform-fee"),
       api("/api/agents"),
       api("/api/admin/commissions"),
-      api("/api/admin/reconciliation?limit=50&offset=0").catch(error=>({error:error.message}))
+      api("/api/admin/reconciliation?limit=50&offset=0").catch(error=>({error:error.message})),
+      api("/api/admin/platform-fee/audit?limit=20&offset=0").catch(error=>({error:error.message}))
     ]);
     renderAgents(agents.agents||[]);
     renderApprovals(approvals.approvals||[]);
@@ -147,6 +154,13 @@ async function loadAll(){
     if(!entries.length)commissionLedger.textContent="No commission entries yet.";
     for(const item of entries.slice(0,20)){
       commissionLedger.append(el("p",item.currency+" · gross "+item.grossMinor+" · fee "+item.feeMinor+" · status "+item.status));
+    }
+    beneficiaryAudit.replaceChildren();
+    if(audit.error){beneficiaryAudit.textContent="Audit history unavailable: "+audit.error;}
+    else if(!(audit.events||[]).length){beneficiaryAudit.textContent="No beneficiary assignment events recorded.";}
+    else for(const event of (audit.events||[])){
+      const totals=(event.totalsByCurrency||[]).map(item=>item.currency+" "+item.feeMinor+" minor units ("+item.count+" accruals)").join("; ")||"No historical accruals";
+      beneficiaryAudit.append(el("p",(event.createdAt||"Unknown time")+" · "+(event.previousBeneficiaryAgentId||"unassigned")+" → "+event.beneficiaryAgentId+" · assigned "+event.assignedCount+" · "+totals));
     }
     const reconciliationFailed=Boolean(reconciliation.error);
     const anomalyValues=Object.entries(reconciliation.anomalies||{}).map(([key,value])=>key+": "+value).join(" · ");
@@ -173,6 +187,7 @@ document.getElementById("forget").addEventListener("click",()=>{
 document.getElementById("refresh-agents").addEventListener("click",loadAll);
 document.getElementById("refresh-approvals").addEventListener("click",loadAll);
 document.getElementById("refresh-reconciliation").addEventListener("click",loadAll);
+document.getElementById("refresh-fee-audit").addEventListener("click",loadAll);
 document.getElementById("set-beneficiary").addEventListener("click",async()=>{
   const agentId=beneficiarySelect.value;
   if(!agentId){setStatus("Register and approve an active platform agent before assigning the commission beneficiary.",true);return;}
