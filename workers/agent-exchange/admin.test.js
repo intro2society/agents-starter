@@ -50,9 +50,6 @@ test("admin console displays the beneficiary assignment audit history", () => {
 
 test("admin console binds the beneficiary audit response before rendering it", () => {
   const html = createAdminPage();
-  assert.match(
-    html,
-    /const \\[agents,approvals,fee,active,commissions,reconciliation,audit\\]=await Promise\\.all\\(\\[/
-  );
-  assert.match(html, /api\\("\\/api\\/admin\\/platform-fee\\/audit\\?limit=20&offset=0"\\)/);
+  assert.ok(html.includes("const [agents,approvals,fee,active,commissions,reconciliation,audit]=await Promise.all(["));
+  assert.ok(html.includes('api("/api/admin/platform-fee/audit?limit=20&offset=0")'));
 });
