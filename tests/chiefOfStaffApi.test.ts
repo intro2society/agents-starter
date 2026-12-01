@@ -2,21 +2,54 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { handleChiefOfStaffApiRequest } from "../src/chiefOfStaffApi.ts";
 
-const env = {
-  ChiefOfStaffStore: { idFromName: () => "singleton", get: () => ({ fetch: async () => Response.json({ ok: true }) }) },
-  CHIEF_OF_STAFF_ACCESS_AUD: "audience",
-  CHIEF_OF_STAFF_ADMIN_EMAILS: "admin@example.org",
-  CHIEF_OF_STAFF_ACCESS_ISSUER: "https://intro2society.cloudflareaccess.com"
-} as unknown as Env;
+const issuer = "https://intro2society.cloudflareaccess.com";
+const audience = "audience";
+const keys = await crypto.subtle.generateKey(
+  { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: Uint8Array.from([1, 0, 1]), hash: "SHA-256" },
+  true,
+  ["sign", "verify"]
+);
+const jwk = await crypto.subtle.exportKey("jwk", keys.publicKey);
+(jwk as JsonWebKey & { kid: string }).kid = "test-key";
+const originalFetch = globalThis.fetch;
+globalThis.fetch = (async () => Response.json({ keys: [jwk] })) as typeof fetch;
+
+function encode(value: unknown): string {
+  return btoa(JSON.stringify(value)).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+async function accessToken(email: string): Promise<string> {
+  const header = encode({ alg: "RS256", kid: "test-key", typ: "JWT" });
+  const now = Math.floor(Date.now() / 1000);
+  const payload = encode({ iss: issuer, aud: [audience], exp: now + 300, nbf: now - 5, email });
+  const signingInput = header + "." + payload;
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", keys.privateKey, new TextEncoder().encode(signingInput));
+  const bytes = new Uint8Array(signature);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return signingInput + "." + btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+function makeEnv() {
+  return {
+    ChiefOfStaffStore: {
+      idFromName: () => "singleton",
+      get: () => ({ fetch: async (request: Request) => Response.json({ ok: true, actor: request.headers.get("X-Organization-Actor") }) })
+    },
+    CHIEF_OF_STAFF_ACCESS_AUD: audience,
+    CHIEF_OF_STAFF_ACCESS_ISSUER: issuer,
+    CHIEF_OF_STAFF_ADMIN_EMAILS: "admin@example.org",
+    CHIEF_OF_STAFF_OPERATOR_EMAILS: "operator@example.org",
+    CHIEF_OF_STAFF_VIEWER_EMAILS: "viewer@example.org"
+  } as unknown as Env;
+}
 
 test("Chief of Staff API does not handle unrelated routes", async () => {
-  assert.equal(await handleChiefOfStaffApiRequest(new Request("https://example.org/api/health"), env), null);
+  assert.equal(await handleChiefOfStaffApiRequest(new Request("https://example.org/api/health"), makeEnv()), null);
 });
 
 test("Chief of Staff API fails closed when Access audience is missing", async () => {
   const response = await handleChiefOfStaffApiRequest(
     new Request("https://example.org/api/chief-of-staff/tasks"),
-    { ...env, CHIEF_OF_STAFF_ACCESS_AUD: undefined } as unknown as Env
+    { ...makeEnv(), CHIEF_OF_STAFF_ACCESS_AUD: undefined } as unknown as Env
   );
   assert.equal(response?.status, 503);
 });
@@ -24,15 +57,54 @@ test("Chief of Staff API fails closed when Access audience is missing", async ()
 test("Chief of Staff API rejects requests without a signed Access assertion", async () => {
   const response = await handleChiefOfStaffApiRequest(
     new Request("https://example.org/api/chief-of-staff/tasks"),
-    env
+    makeEnv()
   );
   assert.equal(response?.status, 401);
 });
 
-test("Chief of Staff API rejects unsupported methods", async () => {
+test("viewer can read shared tasks", async () => {
+  const token = await accessToken("viewer@example.org");
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/tasks", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 200);
+  assert.equal((await response?.json() as { actor: string }).actor, "viewer@example.org");
+});
+
+test("viewer cannot create tasks", async () => {
+  const token = await accessToken("viewer@example.org");
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/tasks", { method: "POST", headers: { "Cf-Access-Jwt-Assertion": token, "Content-Type": "application/json" }, body: "{}" }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 403);
+});
+
+test("operator cannot resolve approval decisions", async () => {
+  const token = await accessToken("operator@example.org");
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/approvals/request-1/decision", { method: "POST", headers: { "Cf-Access-Jwt-Assertion": token, "Content-Type": "application/json" }, body: "{}" }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 403);
+});
+
+test("unlisted identities are rejected", async () => {
+  const token = await accessToken("outside@example.org");
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/tasks", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 401);
+});
+
+test("unsupported methods are rejected", async () => {
   const response = await handleChiefOfStaffApiRequest(
     new Request("https://example.org/api/chief-of-staff/tasks", { method: "DELETE" }),
-    env
+    makeEnv()
   );
   assert.equal(response?.status, 405);
 });
+
+test.after(() => { globalThis.fetch = originalFetch; });
