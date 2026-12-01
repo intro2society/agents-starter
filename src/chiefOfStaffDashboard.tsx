@@ -58,6 +58,8 @@ function prettyStatus(status: string) {
 export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [role, setRole] = useState<"viewer" | "operator" | "admin" | null>(null);
+  const [decisionInputs, setDecisionInputs] = useState<Record<string, { decision: "approved" | "rejected"; confirmation: string }>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -74,12 +76,14 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
     setLoading(true);
     setError("");
     try {
-      const [taskData, approvalData] = await Promise.all([
+      const [taskData, approvalData, session] = await Promise.all([
         api<{ tasks: Task[] }>("/tasks"),
-        api<{ approvals: Approval[] }>("/approvals")
+        api<{ approvals: Approval[] }>("/approvals"),
+        api<{ role: "viewer" | "operator" | "admin" }>("/session")
       ]);
       setTasks(taskData.tasks);
       setApprovals(approvalData.approvals);
+      setRole(session.role);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load organization records.");
     } finally {
@@ -115,14 +119,40 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
     setError("");
     setNotice("");
     try {
-      await api(`/tasks/${encodeURIComponent(task.id)}`, {
+      const result = await api<{ updated: boolean }>(`/tasks/${encodeURIComponent(task.id)}`, {
         method: "PATCH",
         body: JSON.stringify({ status })
       });
+      if (!result.updated) throw new Error("That task no longer exists. Refresh the register and try again.");
       setNotice("Task status updated.");
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to update task.");
+    }
+  }
+
+  async function decideApproval(item: Approval) {
+    const input = decisionInputs[item.id];
+    if (!input || input.confirmation !== "I CONFIRM THIS DECISION") {
+      setError("Type the exact confirmation phrase before recording a decision.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ updated: boolean; executed: false }>(`/approvals/${encodeURIComponent(item.id)}/decision`, {
+        method: "POST",
+        body: JSON.stringify({ decision: input.decision, userConfirmation: input.confirmation })
+      });
+      if (!result.updated) throw new Error("This request is no longer pending. Refresh the approval queue.");
+      setNotice(`Decision recorded: ${input.decision}. No task or external action was executed.`);
+      setDecisionInputs((current) => { const next = { ...current }; delete next[item.id]; return next; });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to record approval decision.");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -245,7 +275,23 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
                     <div className="flex items-start justify-between gap-3"><h3 className="font-semibold">{item.action}</h3><span className={item.status === "pending" ? "rounded-full bg-amber-200/10 px-2 py-1 text-[10px] uppercase text-amber-100" : "rounded-full bg-white/10 px-2 py-1 text-[10px] uppercase text-white/55"}>{item.status}</span></div>
                     <p className="mt-2 text-sm text-white/55">{item.reason}</p>
                     <p className="mt-2 text-xs text-white/40">Impact: {item.impact}</p>
-                    <p className="mt-3 text-[10px] text-white/30">{new Date(item.created_at).toLocaleString()}</p>
+                    <p className="mt-3 text-[10px] text-white/30">Requested by {item.created_by} · {new Date(item.created_at).toLocaleString()}</p>
+                    {item.status !== "pending" && <p className="mt-2 text-xs text-white/40">Recorded by {item.resolved_by ?? "administrator"} · {new Date(item.updated_at).toLocaleString()}</p>}
+                    {role === "admin" && item.status === "pending" && (
+                      <div className="mt-4 border-t border-white/10 pt-4">
+                        <p className="text-[10px] font-semibold uppercase tracking-[.14em] text-amber-100/70">Administrator decision · records only</p>
+                        <label className="mt-3 block text-xs text-white/60">Decision
+                          <select value={decisionInputs[item.id]?.decision ?? "approved"} onChange={(event) => setDecisionInputs((current) => ({ ...current, [item.id]: { decision: event.target.value as "approved" | "rejected", confirmation: current[item.id]?.confirmation ?? "" } }))} className="mt-1 w-full rounded-xl border border-white/15 bg-[#22231e] px-3 py-2.5 text-sm text-white">
+                            <option value="approved">Approve request record</option><option value="rejected">Reject request record</option>
+                          </select>
+                        </label>
+                        <label className="mt-3 block text-xs text-white/60">Type exactly: I CONFIRM THIS DECISION
+                          <input value={decisionInputs[item.id]?.confirmation ?? ""} onChange={(event) => setDecisionInputs((current) => ({ ...current, [item.id]: { decision: current[item.id]?.decision ?? "approved", confirmation: event.target.value } }))} className="mt-1 w-full rounded-xl border border-white/15 bg-black/20 px-3 py-2.5 text-sm text-white" autoComplete="off" />
+                        </label>
+                        <button disabled={saving || decisionInputs[item.id]?.confirmation !== "I CONFIRM THIS DECISION"} onClick={() => void decideApproval(item)} className="mt-3 w-full rounded-full border border-amber-200/30 px-4 py-2.5 text-xs font-semibold text-amber-100 disabled:opacity-40">Record decision</button>
+                        <p className="mt-2 text-[10px] leading-5 text-white/35">This changes only the approval record. It does not authorize or execute purchases, payments, publishing, account creation, or contacting anyone.</p>
+                      </div>
+                    )}
                   </article>
                 ))}
               </div>
