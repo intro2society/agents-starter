@@ -78,6 +78,9 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
       "INSERT INTO chief_activity (id,actor,action,entity_type,entity_id,summary,created_at) VALUES (?,?,?,?,?,?,?)",
       crypto.randomUUID(), actor.toLowerCase(), action, entityType, entityId, summary.slice(0, 300), createdAt
     );
+    this.ctx.storage.sql.exec(
+      "DELETE FROM chief_activity WHERE id NOT IN (SELECT id FROM chief_activity ORDER BY created_at DESC, id DESC LIMIT 5000)"
+    );
   }
 
   async fetch(request: Request): Promise<Response> {
