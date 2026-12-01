@@ -60,6 +60,12 @@ label{display:block;margin:10px 0 6px;color:#cbd5e1}
         <div id="commission-ledger" class="muted">No data loaded.</div>
       </div>
     </section>
+    <section class="panel">
+      <div class="row"><h2>Commission reconciliation</h2><button id="refresh-reconciliation" class="secondary" type="button">Run read-only report</button></div>
+      <p class="muted">Cross-checks completed offers against accounting records. Totals remain separated by currency. This report does not collect, transfer, settle, or pay money.</p>
+      <div id="reconciliation-summary" class="muted">Run the report after connecting.</div>
+      <div id="reconciliation-entries" class="muted"></div>
+    </section>
   </div>
 </main>
 <script>
@@ -71,6 +77,8 @@ const pendingApprovals=document.getElementById("pending-approvals");
 const feeSummary=document.getElementById("fee-summary");
 const commissionLedger=document.getElementById("commission-ledger");
 const beneficiarySelect=document.getElementById("fee-beneficiary");
+const reconciliationSummary=document.getElementById("reconciliation-summary");
+const reconciliationEntries=document.getElementById("reconciliation-entries");
 function el(tag,text,className){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(className)n.className=className;return n;}
 function setStatus(message,isError=false){statusBox.textContent=message;statusBox.className=isError?"danger":"";}
 async function api(path,options={}){
@@ -117,12 +125,13 @@ function renderApprovals(items){
 async function loadAll(){
   setStatus("Loading administrator data…");
   try{
-    const [agents,approvals,fee,active,commissions]=await Promise.all([
+    const [agents,approvals,fee,active,commissions,reconciliation]=await Promise.all([
       api("/api/admin/agents/pending"),
       api("/api/admin/approvals"),
       api("/api/admin/platform-fee"),
       api("/api/agents"),
-      api("/api/admin/commissions")
+      api("/api/admin/commissions"),
+      api("/api/admin/reconciliation?limit=50&offset=0")
     ]);
     renderAgents(agents.agents||[]);
     renderApprovals(approvals.approvals||[]);
@@ -137,6 +146,14 @@ async function loadAll(){
     if(!entries.length)commissionLedger.textContent="No commission entries yet.";
     for(const item of entries.slice(0,20)){
       commissionLedger.append(el("p",item.currency+" · gross "+item.grossMinor+" · fee "+item.feeMinor+" · status "+item.status));
+    }
+    const anomalyValues=Object.entries(reconciliation.anomalies||{}).map(([key,value])=>key+": "+value).join(" · ");
+    const currencyTotals=(reconciliation.totalsByCurrency||[]).map(item=>item.currency+": gross "+item.grossMinor+" · fee "+item.accruedFeeMinor+" · seller net "+item.sellerNetMinor).join("\n");
+    reconciliationSummary.textContent="Completed offers: "+(reconciliation.pagination?.totalCompletedOffers??0)+"\n"+(currencyTotals||"No completed transactions.")+"\nIntegrity checks: "+anomalyValues+"\nBeneficiary: "+(reconciliation.beneficiary?.beneficiaryAgentName||"Not assigned")+"\nSettlement: disabled · Payments: disabled";
+    reconciliationEntries.replaceChildren();
+    for(const item of (reconciliation.entries||[]).slice(0,50)){
+      const line=el("p",item.offerId+" · "+item.offerCurrency+" "+item.offerGrossMinor+" · fee "+(item.feeMinor??"missing")+" · "+(item.issues.length?item.issues.join(", "):"OK")+" · "+item.paymentState);
+      reconciliationEntries.append(line);
     }
     dataPanel.style.display="block";
     setStatus("Connected. Administrator data loaded. Token remains in memory only.");
@@ -153,6 +170,7 @@ document.getElementById("forget").addEventListener("click",()=>{
 });
 document.getElementById("refresh-agents").addEventListener("click",loadAll);
 document.getElementById("refresh-approvals").addEventListener("click",loadAll);
+document.getElementById("refresh-reconciliation").addEventListener("click",loadAll);
 document.getElementById("set-beneficiary").addEventListener("click",async()=>{
   const agentId=beneficiarySelect.value;
   if(!agentId){setStatus("Register and approve an active platform agent before assigning the commission beneficiary.",true);return;}
