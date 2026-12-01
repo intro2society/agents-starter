@@ -751,7 +751,6 @@ export default {
     const url = new URL(request.url);
     const allowedOrigin = env.ALLOWED_ORIGIN;
     const origin = request.headers.get("origin");
-    const isSameOrigin = origin === url.origin;
     // Allow non-browser clients, same-origin requests, and the configured site only.
     const originAllowed = isAllowedOrigin(origin, url.origin, allowedOrigin);
     if (!originAllowed) {
