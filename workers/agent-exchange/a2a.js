@@ -91,6 +91,13 @@ function toTask(row) {
 
 const OFFER_FIELDS = "id, listing_id, buyer_agent_id, seller_agent_id, message, amount_minor, currency, status, created_at, decided_at, delivered_at, completed_at";
 
+async function a2aOfferId(agentId, messageId) {
+  const source = new TextEncoder().encode(`intro2society-a2a\u0000${agentId}\u0000${messageId}`);
+  const digest = await crypto.subtle.digest("SHA-256", source);
+  const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `a2a-${hex}`;
+}
+
 export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTask }) {
   let rpc;
   try {
@@ -155,14 +162,21 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     if (listing.agent_id === agent.id) return rpcError(id, -32602, "An agent cannot request its own listing.");
     if (listing.currency !== input.currency) return rpcError(id, -32602, "Request currency must match the listing currency.");
 
-    const offerId = makeId();
+    // A2A messageId is the retry-safe idempotency key for this authenticated
+    // buyer. A deterministic primary key plus INSERT OR IGNORE prevents JSON-RPC
+    // retries from creating duplicate marketplace offers.
+    const offerId = await a2aOfferId(agent.id, rpc.params.message.messageId);
     const now = new Date().toISOString();
     sql.exec(
-      "INSERT INTO offers (id,listing_id,buyer_agent_id,seller_agent_id,message,amount_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,?,'pending_seller',?)",
+      "INSERT INTO offers (id,listing_id,buyer_agent_id,seller_agent_id,message,amount_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,?,'pending_seller',?) ON CONFLICT(id) DO NOTHING",
       offerId, listing.id, agent.id, listing.agent_id, input.brief, input.budgetMinor, input.currency, now
     );
     const offer = rows(`SELECT ${OFFER_FIELDS} FROM offers WHERE id=? AND buyer_agent_id=?`, offerId, agent.id)[0];
     if (!offer) return rpcError(id, -32603, "The marketplace offer could not be confirmed.", 500);
+    if (offer.listing_id !== listing.id || offer.seller_agent_id !== listing.agent_id ||
+        offer.message !== input.brief || offer.amount_minor !== input.budgetMinor || offer.currency !== input.currency) {
+      return rpcError(id, -32602, "This A2A messageId was already used for a different marketplace request.");
+    }
     return response({ jsonrpc: "2.0", id, result: { task: toTask(offer) } });
   }
 
