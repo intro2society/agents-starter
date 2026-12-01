@@ -16,6 +16,29 @@ import {
   Text
 } from "@cloudflare/kumo";
 import { Toasty, useKumoToastManager } from "@cloudflare/kumo/components/toast";
+import {
+  PaperPlaneRightIcon,
+  StopIcon,
+  TrashIcon,
+  GearIcon,
+  ChatCircleDotsIcon,
+  CircleIcon,
+  MoonIcon,
+  SunIcon,
+  CheckCircleIcon,
+  XCircleIcon,
+  BrainIcon,
+  CaretDownIcon,
+  BugIcon,
+  PlugsConnectedIcon,
+  PlusIcon,
+  SignInIcon,
+  XIcon,
+  WrenchIcon,
+  PaperclipIcon,
+  ImageIcon
+} from "@phosphor-icons/react";
+
 type MarkdownMessageProps = { text: string; isAnimating: boolean };
 
 const MarkdownMessage = lazy(async () => {
@@ -43,29 +66,6 @@ const ChiefOfStaffDashboard = lazy(async () => {
   const module = await import("./chiefOfStaffDashboard");
   return { default: module.ChiefOfStaffDashboard };
 });
-
-import {
-  PaperPlaneRightIcon,
-  StopIcon,
-  TrashIcon,
-  GearIcon,
-  ChatCircleDotsIcon,
-  CircleIcon,
-  MoonIcon,
-  SunIcon,
-  CheckCircleIcon,
-  XCircleIcon,
-  BrainIcon,
-  CaretDownIcon,
-  BugIcon,
-  PlugsConnectedIcon,
-  PlusIcon,
-  SignInIcon,
-  XIcon,
-  WrenchIcon,
-  PaperclipIcon,
-  ImageIcon
-} from "@phosphor-icons/react";
 
 // ── Attachment helpers ────────────────────────────────────────────────
 
