@@ -46,7 +46,7 @@ jobs:
         if: steps.credentials.outputs.available == 'true'
         run: npm install --global npm@11.17.0 --ignore-scripts
 
-      - name: Confirm npm release-age policy support
+      - name: Record npm version used for dependency installs
         if: steps.credentials.outputs.available == 'true'
         run: |
           npm --version
