@@ -17,7 +17,7 @@ test("root, health, and Agent Card expose a public HTTPS identity", async () => 
   const cardResponse = await worker.fetch(new Request(origin + "/.well-known/agent-card.json"));
   const card = await cardResponse.json();
   assert.equal(card.name, "TheIntro2Society");
-  assert.equal(card.protocolVersion, "1.0");
+  assert.equal(card.supportedInterfaces[0].protocolVersion, "1.0");
   assert.equal(card.supportedInterfaces[0].url, origin + "/a2a/v1");
   assert.ok(card.skills.some((skill) => skill.id === "platform-coordination"));
 });
@@ -43,7 +43,7 @@ test("A2A message/send returns platform guidance without side effects", async ()
   const body = await response.json();
   assert.equal(response.status, 200);
   assert.equal(body.result.status.state, "TASK_STATE_COMPLETED");
-  assert.match(body.result.status.message.parts[0].text, /internal accounting only/);
+  assert.match(body.result.status.message.parts[0].text, /internal accounting accrual only/);
   assert.equal(body.result.metadata.sideEffects, false);
   assert.equal(body.result.metadata.purchases, "not_performed");
   assert.equal(body.result.metadata.payments, "not_implemented");
