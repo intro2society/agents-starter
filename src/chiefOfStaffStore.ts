@@ -81,6 +81,7 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
       const createdBy = request.headers.get("X-Organization-Actor") ?? "";
       if (!body || !boundedString(body.title, 3, 160) || !boundedString(body.objective, 10, 1500) ||
         !["research", "verification", "operations", "business", "administration"].includes(body.ownerRole) ||
+        (body.approvalRequired !== undefined && typeof body.approvalRequired !== "boolean") ||
         (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 2000)) ||
         !boundedString(createdBy, 3, 254)) return json({ error: "Invalid task payload." }, 400);
       const id = crypto.randomUUID();
@@ -96,7 +97,7 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
       const body = await readBody<{ status?: TaskStatus; notes?: string }>(request);
       const updatedBy = request.headers.get("X-Organization-Actor") ?? "";
       const allowed: TaskStatus[] = ["planned", "in_progress", "blocked", "completed", "cancelled"];
-      if (!body || !body.status || !allowed.includes(body.status) ||
+      if (!body || !boundedString(parts[1], 1, 80) || !body.status || !allowed.includes(body.status) ||
         (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 2000)) ||
         !boundedString(updatedBy, 3, 254)) {
         return json({ error: "Invalid task update." }, 400);
@@ -137,7 +138,7 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
     if (parts[0] === "approvals" && parts.length === 3 && parts[2] === "decision" && request.method === "POST") {
       const body = await readBody<{ decision?: ApprovalStatus; userConfirmation?: string }>(request);
       const resolvedBy = request.headers.get("X-Organization-Actor") ?? "";
-      if (!body || !["approved", "rejected"].includes(body.decision ?? "") ||
+      if (!body || !boundedString(parts[1], 1, 80) || !["approved", "rejected"].includes(body.decision ?? "") ||
         !boundedString(body.userConfirmation, 10, 1000) || !boundedString(resolvedBy, 3, 254)) {
         return json({ error: "Invalid approval decision." }, 400);
       }
