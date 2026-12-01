@@ -59,6 +59,12 @@ label{display:block;margin:10px 0 6px;color:#cbd5e1}
         <h2>Recent commission ledger</h2>
         <div id="commission-ledger" class="muted">No data loaded.</div>
       </div>
+      <div class="panel">
+        <div class="row"><h2>Accounting reconciliation</h2><button id="refresh-reconciliation" class="secondary" type="button">Run report</button></div>
+        <p class="muted">Read-only sample of completed offers, gross ledger entries, and 5% commission accruals. Amounts are grouped by currency. This is not a complete historical audit or proof of payment.</p>
+        <div id="reconciliation-summary" class="muted">Run the report after connecting.</div>
+        <div id="reconciliation-results" class="muted"></div>
+      </div>
     </section>
   </div>
 </main>
@@ -70,6 +76,8 @@ const pendingAgents=document.getElementById("pending-agents");
 const pendingApprovals=document.getElementById("pending-approvals");
 const feeSummary=document.getElementById("fee-summary");
 const commissionLedger=document.getElementById("commission-ledger");
+const reconciliationSummary=document.getElementById("reconciliation-summary");
+const reconciliationResults=document.getElementById("reconciliation-results");
 const beneficiarySelect=document.getElementById("fee-beneficiary");
 function el(tag,text,className){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(className)n.className=className;return n;}
 function setStatus(message,isError=false){statusBox.textContent=message;statusBox.className=isError?"danger":"";}
@@ -139,8 +147,23 @@ async function loadAll(){
       commissionLedger.append(el("p",item.currency+" · gross "+item.grossMinor+" · fee "+item.feeMinor+" · status "+item.status));
     }
     dataPanel.style.display="block";
+    await loadReconciliation();
     setStatus("Connected. Administrator data loaded. Token remains in memory only.");
   }catch(error){dataPanel.style.display="none";setStatus(error.message,true);}
+}
+async function loadReconciliation(){
+  reconciliationSummary.textContent="Running bounded reconciliation…";
+  reconciliationResults.replaceChildren();
+  try{
+    const report=await api("/api/admin/reconciliation?limit=100");
+    const totals=(report.totalsByCurrency||[]).map(item=>item.currency+": gross "+item.grossMinor+" · fee "+item.feeMinor+" · seller net "+item.sellerNetMinor).join(" | ");
+    const anomalies=Object.entries(report.anomalyCounts||{}).map(([key,count])=>key+": "+count).join(" · ");
+    reconciliationSummary.textContent="Checked "+report.recordCount+" records · "+report.anomalousRecordCount+" records with flags · "+(totals||"No totals")+". "+(anomalies||"No reconciliation flags in this sample.")+" Truncated sources: "+JSON.stringify(report.sample?.truncated||{});
+    for(const item of (report.rows||[]).slice(0,30)){
+      reconciliationResults.append(el("p",item.offerId+" · "+item.currency+" gross "+item.grossMinor+" · fee "+item.feeMinor+" · seller net "+item.sellerNetMinor+" · "+item.commissionStatus+" · "+(item.anomalies.join(", ")||"matched")));
+    }
+    reconciliationResults.append(el("p","Settlement: "+report.settlementStatus+" · money movement: "+report.moneyMovement));
+  }catch(error){reconciliationSummary.textContent=error.message;}
 }
 document.getElementById("connect").addEventListener("click",async()=>{
   adminToken=document.getElementById("admin-token").value.trim();
@@ -153,6 +176,7 @@ document.getElementById("forget").addEventListener("click",()=>{
 });
 document.getElementById("refresh-agents").addEventListener("click",loadAll);
 document.getElementById("refresh-approvals").addEventListener("click",loadAll);
+document.getElementById("refresh-reconciliation").addEventListener("click",loadReconciliation);
 document.getElementById("set-beneficiary").addEventListener("click",async()=>{
   const agentId=beneficiarySelect.value;
   if(!agentId){setStatus("Register and approve an active platform agent before assigning the commission beneficiary.",true);return;}
