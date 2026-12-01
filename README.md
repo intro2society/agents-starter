@@ -27,7 +27,8 @@ The agent is designed to distinguish verified facts, estimates, and hypotheses. 
 
 ## Requirements
 
-- Node.js 22 or later.
+- Node.js 22.9 or later.
+- npm 11.17.0 or later (the repository enforces a seven-day minimum package release age, with an urgent security-fix exception for `cross-spawn`).
 - A Cloudflare account with Workers AI enabled.
 - The `AI` binding and `ChatAgent` Durable Object configured by `wrangler.jsonc`.
 - A Brave Search API key for web-search functionality.
@@ -79,7 +80,8 @@ GET /api/health
 ## Local development
 
 ```bash
-npm ci
+npm install --global npm@11.17.0
+npm ci --min-release-age=7
 npm run dev
 ```
 
