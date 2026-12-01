@@ -1,10 +1,9 @@
-import { Suspense, useCallback, useState, useEffect, useRef } from "react";
+import { Suspense, lazy, useCallback, useState, useEffect, useRef } from "react";
 import { useAgent } from "agents/react";
 import { useAgentChat } from "@cloudflare/ai-chat/react";
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import type { MCPServersState } from "agents";
 import type { ChatAgent } from "./server";
-import { ChiefOfStaffDashboard } from "./chiefOfStaffDashboard";
 import { getOrCreateVisitorAgentName } from "./visitorIdentity";
 import {
   Badge,
@@ -17,8 +16,34 @@ import {
   Text
 } from "@cloudflare/kumo";
 import { Toasty, useKumoToastManager } from "@cloudflare/kumo/components/toast";
-import { Streamdown } from "streamdown";
-import { code } from "@streamdown/code";
+type MarkdownMessageProps = { text: string; isAnimating: boolean };
+
+const MarkdownMessage = lazy(async () => {
+  const [{ Streamdown }, { code }] = await Promise.all([
+    import("streamdown"),
+    import("@streamdown/code")
+  ]);
+  return {
+    default: function MarkdownMessage({ text, isAnimating }: MarkdownMessageProps) {
+      return (
+        <Streamdown
+          className="sd-theme rounded-2xl rounded-bl-md p-3"
+          plugins={{ code }}
+          controls={false}
+          isAnimating={isAnimating}
+        >
+          {text}
+        </Streamdown>
+      );
+    }
+  };
+});
+
+const ChiefOfStaffDashboard = lazy(async () => {
+  const module = await import("./chiefOfStaffDashboard");
+  return { default: module.ChiefOfStaffDashboard };
+});
+
 import {
   PaperPlaneRightIcon,
   StopIcon,
@@ -473,7 +498,11 @@ function Chat() {
   }, [input, attachments, isStreaming, sendMessage]);
 
   if (showOrganizationDashboard) {
-    return <ChiefOfStaffDashboard onBack={() => setShowOrganizationDashboard(false)} />;
+    return (
+      <Suspense fallback={<div className="p-6 text-sm text-kumo-subtle">Loading organization dashboard…</div>}>
+        <ChiefOfStaffDashboard onBack={() => setShowOrganizationDashboard(false)} />
+      </Suspense>
+    );
   }
 
   return (
@@ -841,14 +870,9 @@ function Chat() {
                     return (
                       <div key={key} className="flex justify-start">
                         <div className="max-w-[85%] rounded-2xl rounded-bl-md bg-kumo-base text-kumo-default leading-relaxed">
-                          <Streamdown
-                            className="sd-theme rounded-2xl rounded-bl-md p-3"
-                            plugins={{ code }}
-                            controls={false}
-                            isAnimating={isLastAssistant && isStreaming}
-                          >
-                            {part.text}
-                          </Streamdown>
+                          <Suspense fallback={<div className="sd-theme rounded-2xl rounded-bl-md p-3 whitespace-pre-wrap">{part.text}</div>}>
+                            <MarkdownMessage text={part.text} isAnimating={isLastAssistant && isStreaming} />
+                          </Suspense>
                         </div>
                       </div>
                     );
