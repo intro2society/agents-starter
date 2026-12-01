@@ -46,8 +46,8 @@ test("detects amount, currency, party, and fee calculation mismatches", () => {
 test("detects orphan accounting entries and records for non-completed offers", () => {
   const result = reconcileAccounting({
     offers: [{ ...offer, status: "delivered" }],
-    ledgerEntries: [{ ...ledger, offer_id: "orphan" }],
-    commissions: [{ ...commission, offer_id: "orphan" }]
+    ledgerEntries: [{ ...ledger }, { ...ledger, offer_id: "orphan" }],
+    commissions: [{ ...commission }, { ...commission, offer_id: "orphan" }]
   });
   assert.equal(result.anomalousRecordCount, 2);
   assert.ok(result.rows.find((row) => row.offerId === "offer-1").anomalies.includes("accounting_without_completed_offer"));
