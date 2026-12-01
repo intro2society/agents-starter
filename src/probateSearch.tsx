@@ -47,7 +47,8 @@ function loadLeads(): ProbateLead[] {
           ...EMPTY_FORM,
           ...lead,
           id: typeof lead.id === "string" ? lead.id : crypto.randomUUID(),
-          state: typeof lead.state === "string" && lead.state ? lead.state : "Virginia"
+          state: typeof lead.state === "string" && lead.state ? lead.state : "Virginia",
+          createdAt: typeof lead.createdAt === "string" ? lead.createdAt : new Date().toISOString()
         }))
       : [];
   } catch {
