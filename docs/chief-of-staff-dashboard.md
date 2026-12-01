@@ -48,6 +48,6 @@ Task owner values are role categories, not assigned individual people. The dashb
 
 ## Activity history
 
-The shared Durable Object records activity entries when tasks are created, task statuses change, approval requests are submitted, and administrators record approval decisions. Each entry stores the actor derived from the verified Cloudflare Access JWT, a bounded action code, entity type and ID, a short summary, and a timestamp. The dashboard displays the latest 50 entries from the most recent 100 stored records.
+The shared Durable Object records activity entries when tasks are created, task statuses change, approval requests are submitted, and administrators record approval decisions. Each entry stores the actor derived from the verified Cloudflare Access JWT, a bounded action code, entity type and ID, a short summary, and a timestamp. The dashboard displays the latest 50 entries from a bounded history that retains at most 5,000 records, pruning the oldest entries as new activity is recorded.
 
 Activity history is read-only through the API and is available to all authorized roles, including viewers. No dashboard endpoint exposes update or delete operations for activity entries. The log records actions performed through this organization API; it is not a tamper-proof compliance archive, and it does not prove that work or external actions were executed.
