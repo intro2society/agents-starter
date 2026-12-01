@@ -231,7 +231,7 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
             <section className="mt-7 rounded-3xl border border-white/10 bg-[#171914] p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div><p className="text-[10px] uppercase tracking-[.2em] text-sky-200/65">Accountability</p><h2 className="mt-1 text-xl font-semibold">Recent activity</h2></div>
-                <span className="text-xs text-white/40">Latest {Math.min(activity.length, 100)} records</span>
+                <span className="text-xs text-white/40">Showing {Math.min(activity.length, 50)} of {activity.length} loaded</span>
               </div>
               <div className="mt-4 divide-y divide-white/10">
                 {activity.length === 0 && <p className="py-4 text-sm text-white/45">No organization activity has been recorded yet. New task and approval changes will appear here.</p>}
