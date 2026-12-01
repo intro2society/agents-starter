@@ -86,7 +86,7 @@ async function readBoundedBody(request: Request, limit: number): Promise<string 
       if (done) break;
       total += value.byteLength;
       if (total > limit) {
-        await reader.cancel();
+        await reader.cancel().catch(() => undefined);
         return null;
       }
       chunks.push(value);
@@ -113,11 +113,14 @@ export async function handleChiefOfStaffApiRequest(request: Request, env: Env): 
   if (!["GET", "POST", "PATCH"].includes(request.method)) return jsonError("Method not allowed.", 405);
   const contentLengthHeader = request.headers.get("Content-Length");
   if (contentLengthHeader !== null) {
+    if (!/^\\d+$/.test(contentLengthHeader)) return jsonError("Invalid Content-Length.", 400);
     const contentLength = Number(contentLengthHeader);
-    if (!Number.isSafeInteger(contentLength) || contentLength < 0) return jsonError("Invalid Content-Length.", 400);
+    if (!Number.isSafeInteger(contentLength)) return jsonError("Invalid Content-Length.", 400);
     if (contentLength > 16_384) return jsonError("Request body too large.", 413);
   }
-  if (request.method !== "GET" && !request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) {
+  const contentType = request.headers.get("Content-Type");
+  const mediaType = contentType?.split(";", 1)[0].trim().toLowerCase();
+  if (request.method !== "GET" && mediaType !== "application/json") {
     return jsonError("Content-Type must be application/json.", 415);
   }
   const environment = env as AccessEnvironment;
