@@ -103,3 +103,16 @@ test("rejects cross-origin browser requests and oversized request bodies", async
   }));
   assert.equal(oversized.status, 400);
 });
+
+test("requires JSON content type and returns a clean 404 for unknown paths", async () => {
+  const wrongContentType = await worker.fetch(new Request(origin + "/a2a/v1", {
+    method: "POST",
+    headers: { "content-type": "text/plain", "a2a-version": "1.0" },
+    body: "{}"
+  }));
+  assert.equal(wrongContentType.status, 400);
+  assert.match((await wrongContentType.json()).error.message, /Content-Type/);
+
+  const missing = await worker.fetch(new Request(origin + "/unknown"));
+  assert.equal(missing.status, 404);
+});
