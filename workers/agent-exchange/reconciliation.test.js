@@ -33,7 +33,8 @@ test("reconciliation identifies missing gross ledger and commission rows", () =>
     ledgerCurrency: null,
     feeMinor: null,
     commissionGrossMinor: null,
-    commissionCurrency: null
+    commissionCurrency: null,
+    commissionStatus: null
   });
   assert.deepEqual(result.issues, ["missing_ledger", "missing_commission"]);
   assert.equal(result.accrualState, "missing");
