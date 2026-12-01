@@ -8,9 +8,12 @@ type PublicSearchResult = {
   sourceType: string;
 };
 
+type ProbateStateCourt = { state: string; code: string; officialCourt: string };
+
 type ProbateLead = {
   id: string;
   decedent: string;
+  state: string;
   locality: string;
   caseNumber: string;
   filingDate: string;
@@ -24,6 +27,7 @@ type ProbateLead = {
 const STORAGE_KEY = "intro2society.probate-leads.v1";
 const EMPTY_FORM = {
   decedent: "",
+  state: "Virginia",
   locality: "",
   caseNumber: "",
   filingDate: "",
@@ -33,33 +37,19 @@ const EMPTY_FORM = {
   notes: ""
 };
 
-const officialLinks = [
-  {
-    title: "Virginia court directory",
-    description:
-      "Find the Circuit Court for the county or independent city where the estate was handled.",
-    url: "https://www.vacourts.gov/courts/circuit/home"
-  },
-  {
-    title: "Virginia case information",
-    description:
-      "Check the official case-information options. Coverage varies by court and may not include probate matters.",
-    url: "https://www.courts.state.va.us/caseinfo/home"
-  },
-  {
-    title: "Virginia court self-help: find a case",
-    description:
-      "Explains how to locate court case information and when to contact the local clerk.",
-    url: "https://selfhelp.vacourts.gov/page/23/find-case"
-  }
-];
-
 function loadLeads(): ProbateLead[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ProbateLead[]) : [];
+    return Array.isArray(parsed)
+      ? (parsed as Partial<ProbateLead>[]).map((lead) => ({
+          ...EMPTY_FORM,
+          ...lead,
+          id: typeof lead.id === "string" ? lead.id : crypto.randomUUID(),
+          state: typeof lead.state === "string" && lead.state ? lead.state : "Virginia"
+        }))
+      : [];
   } catch {
     return [];
   }
@@ -72,9 +62,30 @@ export function ProbateSearch() {
   const [showForm, setShowForm] = useState(false);
   const [notice, setNotice] = useState("");
   const [searchName, setSearchName] = useState("");
+  const [searchState, setSearchState] = useState("Virginia");
   const [searchLocality, setSearchLocality] = useState("Lynchburg City");
+  const [courtDirectory, setCourtDirectory] = useState<ProbateStateCourt[]>([]);
+  const [directoryStatus, setDirectoryStatus] = useState<"loading" | "ready" | "unavailable">("loading");
   const [publicResults, setPublicResults] = useState<PublicSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadCourtDirectory() {
+      try {
+        const response = await fetch("/api/probate-directory", { signal: controller.signal });
+        if (!response.ok) throw new Error(`Directory returned HTTP ${response.status}`);
+        const data = await response.json() as ProbateStateCourt[];
+        if (!Array.isArray(data) || data.length !== 50) throw new Error("The court directory did not return all 50 states.");
+        setCourtDirectory(data);
+        setDirectoryStatus("ready");
+      } catch {
+        if (!controller.signal.aborted) setDirectoryStatus("unavailable");
+      }
+    }
+    void loadCourtDirectory();
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     try {
@@ -92,6 +103,7 @@ export function ProbateSearch() {
     return leads.filter((lead) =>
       [
         lead.decedent,
+        lead.state,
         lead.locality,
         lead.caseNumber,
         lead.propertyAddress,
@@ -102,7 +114,7 @@ export function ProbateSearch() {
 
   async function searchPublicRecords(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!searchName.trim() || !searchLocality.trim() || searching) return;
+    if (!searchName.trim() || !searchState || !searchLocality.trim() || searching) return;
     setSearching(true);
     setNotice("");
     setPublicResults([]);
@@ -112,7 +124,7 @@ export function ProbateSearch() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           decedent: searchName.trim(),
-          locality: searchLocality.trim()
+          locality: `${searchLocality.trim()}, ${searchState}`
         })
       });
       const data = (await response.json()) as {
@@ -144,6 +156,7 @@ export function ProbateSearch() {
       ...EMPTY_FORM,
       id: crypto.randomUUID(),
       decedent: searchName.trim(),
+      state: searchState,
       locality: searchLocality.trim(),
       sourceUrl: result.url,
       notes: result.description,
@@ -156,11 +169,12 @@ export function ProbateSearch() {
 
   function saveLead(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!form.decedent.trim() || !form.locality.trim()) return;
+    if (!form.decedent.trim() || !form.state || !form.locality.trim()) return;
     const lead: ProbateLead = {
       ...form,
       id: crypto.randomUUID(),
       decedent: form.decedent.trim(),
+      state: form.state,
       locality: form.locality.trim(),
       caseNumber: form.caseNumber.trim(),
       propertyAddress: form.propertyAddress.trim(),
@@ -209,8 +223,7 @@ export function ProbateSearch() {
               Probate Property Search
             </h1>
             <p className="mt-1 text-sm text-white/55">
-              Research public records. Organize estate leads. Verify before you
-              act.
+              Research public records across all 50 states. Organize estate leads. Verify before you act.
             </p>
           </div>
           <a
@@ -232,9 +245,7 @@ export function ProbateSearch() {
               A research workspace — not a court database
             </h2>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-white/65">
-              Start with the Circuit Court for the county or independent city
-              where the estate was handled. Open official court resources,
-              verify the record with the clerk, then save the details here. No
+              Start with the official judiciary website for the selected state, then identify the correct county, parish, borough, or local probate court. Open official court resources, verify the record with the clerk, then save the details here. No
               records are represented as verified until you confirm them with an
               official source.
             </p>
@@ -272,14 +283,26 @@ export function ProbateSearch() {
                   />
                 </label>
                 <label className="text-xs text-white/55">
-                  Virginia locality
+                  State
+                  <select
+                    required
+                    value={searchState}
+                    onChange={(e) => setSearchState(e.target.value)}
+                    disabled={directoryStatus !== "ready"}
+                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#191a18] px-3 py-2.5 text-sm text-white disabled:opacity-50"
+                  >
+                    {courtDirectory.map((entry) => <option key={entry.code} value={entry.state}>{entry.state}</option>)}
+                  </select>
+                </label>
+                <label className="text-xs text-white/55">
+                  County / locality
                   <input
                     required
                     maxLength={120}
                     value={searchLocality}
                     onChange={(e) => setSearchLocality(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-white/15 bg-black/25 px-3 py-2.5 text-sm text-white"
-                    placeholder="County or independent city"
+                    placeholder="County, parish, borough, or city"
                   />
                 </label>
               </div>
@@ -293,33 +316,38 @@ export function ProbateSearch() {
                   : "Search public sources"}
               </button>
               <p className="mt-2 text-xs leading-5 text-white/40">
-                Searches public web pages, not a court database. Results can be
-                incomplete or unrelated; confirm every record with the Circuit
-                Court clerk.
+                {directoryStatus === "ready" ? "50-state court directory connected. " : directoryStatus === "loading" ? "Loading the 50-state court directory. " : "The court directory is temporarily unavailable. "}
+                Searches public web pages, not a court database. Results can be incomplete or unrelated; confirm every record with the relevant court clerk.
               </p>
             </form>
           </div>
           <div className="rounded-2xl border border-white/10 bg-white/[.035] p-5">
             <p className="text-xs font-bold uppercase tracking-[.18em] text-white/45">
-              Official Virginia resources
+              Official {searchState} court starting point
             </p>
             <div className="mt-3 space-y-3">
-              {officialLinks.map((link) => (
+              {courtDirectory.find((entry) => entry.state === searchState) ? (
                 <a
-                  key={link.url}
-                  href={link.url}
+                  href={courtDirectory.find((entry) => entry.state === searchState)!.officialCourt}
                   target="_blank"
                   rel="noreferrer"
                   className="block rounded-xl border border-white/10 p-3 transition hover:border-violet-300/60"
                 >
                   <span className="text-sm font-semibold text-violet-200">
-                    {link.title} ↗
+                    {searchState} judiciary website ↗
                   </span>
                   <span className="mt-1 block text-xs leading-5 text-white/50">
-                    {link.description}
+                    Official state-level court starting point. County probate portals, record coverage, access rules, and fees vary.
                   </span>
                 </a>
-              ))}
+              ) : (
+                <p className="rounded-xl border border-white/10 p-3 text-xs leading-5 text-white/50">
+                  {directoryStatus === "loading" ? "Loading official court links…" : "Official court directory unavailable. Try again later."}
+                </p>
+              )}
+              <p className="text-xs leading-5 text-white/40">
+                These links are starting points, not verified case-search portals. Confirm the correct county court and its public access rules.
+              </p>
             </div>
           </div>
         </section>
@@ -379,7 +407,19 @@ export function ProbateSearch() {
                   />
                 </label>
                 <label className="text-xs text-white/55">
-                  County or independent city *
+                  State *
+                  <select
+                    required
+                    value={form.state}
+                    onChange={(e) => setForm({ ...form, state: e.target.value })}
+                    disabled={directoryStatus !== "ready"}
+                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#191a18] px-3 py-2.5 text-sm text-white disabled:opacity-50"
+                  >
+                    {courtDirectory.map((entry) => <option key={entry.code} value={entry.state}>{entry.state}</option>)}
+                  </select>
+                </label>
+                <label className="text-xs text-white/55">
+                  County / locality *
                   <input
                     required
                     value={form.locality}
@@ -387,7 +427,7 @@ export function ProbateSearch() {
                       setForm({ ...form, locality: e.target.value })
                     }
                     className="mt-1 w-full rounded-lg border border-white/15 bg-black/25 px-3 py-2.5 text-sm text-white"
-                    placeholder="e.g. Lynchburg City, Virginia"
+                    placeholder="County, parish, borough, or city"
                   />
                 </label>
                 <label className="text-xs text-white/55">
