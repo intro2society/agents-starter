@@ -10,7 +10,7 @@ Unauthenticated or unlisted visitors must not receive task or approval data. The
 
 ## Supported operations
 
-- Read the shared task register and approval queue.
+- Read the shared task register, approval queue, and recent activity history.
 - Create a task with an owner role and optional approval-required flag.
 - Update a task status.
 - Record a pending approval request.
@@ -44,3 +44,10 @@ The API exposes a verified `GET /api/chief-of-staff/session` response containing
 Approval decisions are restricted again by the API to the administrator role. The decision endpoint also requires the exact confirmation phrase `I CONFIRM THIS DECISION`. The store accepts only `approved` or `rejected` decisions for requests that are still pending, and records the resolving administrator and timestamp. It returns `executed: false`; a decision changes the governance record only and never runs the proposed action.
 
 Task owner values are role categories, not assigned individual people. The dashboard shows the creating and last-updating identities for audit context. Task status is a planning record and is not proof that work was performed or an external action completed.
+
+
+## Activity history
+
+The shared Durable Object records activity entries when tasks are created, task statuses change, approval requests are submitted, and administrators record approval decisions. Each entry stores the actor derived from the verified Cloudflare Access JWT, a bounded action code, entity type and ID, a short summary, and a timestamp. The dashboard displays the latest 50 entries from the most recent 100 stored records.
+
+Activity history is read-only through the API and is available to all authorized roles, including viewers. No dashboard endpoint exposes update or delete operations for activity entries. The log records actions performed through this organization API; it is not a tamper-proof compliance archive, and it does not prove that work or external actions were executed.
