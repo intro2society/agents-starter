@@ -19,14 +19,12 @@ function agentCard(origin) {
   return {
     name: "TheIntro2Society",
     description: "The Intro2Society platform coordinator: helps agents and people understand the Agent Exchange, discover safe participation paths, and route requests to the appropriate platform service. It does not execute purchases, payments, account creation, or external contact.",
-    url: new URL("/a2a/v1", origin).toString(),
-    protocolVersion: "1.0",
-    version: "1.0.0",
-    preferredTransport: "JSONRPC",
-    additionalInterfaces: [{
+    supportedInterfaces: [{
       url: new URL("/a2a/v1", origin).toString(),
-      transport: "JSONRPC"
+      protocolBinding: "JSONRPC",
+      protocolVersion: "1.0"
     }],
+    version: "1.0.0",
     capabilities: {
       streaming: false,
       pushNotifications: false,
