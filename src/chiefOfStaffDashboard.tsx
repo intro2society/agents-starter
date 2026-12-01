@@ -229,9 +229,13 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
                           <h3 className="font-semibold">{task.title}</h3>
                           <p className="mt-1 text-sm leading-6 text-white/55">{task.objective}</p>
                         </div>
-                        <select aria-label={`Status for ${task.title}`} value={task.status} onChange={(event) => void updateTaskStatus(task, event.target.value as TaskStatus)} className="rounded-lg border border-white/15 bg-[#22231e] px-2 py-2 text-xs text-white">
-                          {statuses.map((status) => <option key={status} value={status}>{prettyStatus(status)}</option>)}
-                        </select>
+                        {role === "viewer" ? (
+                          <span className="rounded-lg border border-white/10 px-3 py-2 text-xs capitalize text-white/55">{prettyStatus(task.status)}</span>
+                        ) : (
+                          <select aria-label={`Status for ${task.title}`} value={task.status} onChange={(event) => void updateTaskStatus(task, event.target.value as TaskStatus)} className="rounded-lg border border-white/15 bg-[#22231e] px-2 py-2 text-xs text-white">
+                            {statuses.map((status) => <option key={status} value={status}>{prettyStatus(status)}</option>)}
+                          </select>
+                        )}
                       </div>
                       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[10px] uppercase tracking-[.12em] text-white/35">
                         <span>Owner role: {task.owner_role}</span>
@@ -247,6 +251,7 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
               </div>
 
               <div className="space-y-6">
+                {role !== "viewer" && <>
                 <form onSubmit={createTask} className="rounded-3xl border border-white/10 bg-[#171914] p-5 sm:p-6">
                   <p className="text-[10px] uppercase tracking-[.2em] text-violet-200/65">Add organization work</p>
                   <h2 className="mt-1 text-xl font-semibold">Create task</h2>
@@ -265,6 +270,7 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
                   <label className="mt-3 block text-xs text-white/60">Expected impact<textarea required minLength={5} maxLength={1000} rows={2} value={impact} onChange={(event) => setImpact(event.target.value)} className="mt-1 w-full rounded-xl border border-white/15 bg-black/20 px-3 py-2.5 text-sm text-white" /></label>
                   <button disabled={saving} className="mt-4 w-full rounded-full border border-amber-200/30 px-4 py-3 text-sm font-semibold text-amber-100 hover:bg-amber-100/5 disabled:opacity-50">{saving ? "Saving…" : "Record pending approval"}</button>
                 </form>
+                </>}
               </div>
             </section>
 
