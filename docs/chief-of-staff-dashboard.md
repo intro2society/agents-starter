@@ -25,12 +25,12 @@ A future authenticated chat-to-organization integration must pass a verifiable A
 
 ## Activation checklist
 
-1. Merge the API hardening dependency first.
-2. Review and merge the dashboard only after CI, type-check, build, and security scans pass.
-3. Configure the private Worker role allowlists in the intended environment.
-4. Deploy only with explicit production deployment authorization.
-5. Have the designated administrator sign in through the individual GitHub identity.
-6. Verify unauthenticated and unlisted identities are denied, and verify authorized reads/writes.
+1. Review the consolidated API, dashboard, and dependency changes together; do not merge until CI, type-check, build, and security scans pass.
+2. Configure the private Worker role allowlists in the intended environment after the code is merged.
+3. Deploy only with explicit production deployment authorization.
+4. Have the designated administrator sign in through the individual GitHub identity.
+5. Verify unauthenticated and unlisted identities are denied, operators cannot decide approvals, and administrators can record a decision.
+6. Confirm approval decisions change governance records only and do not execute the proposed action.
 
 ## Dependency security verification
 
