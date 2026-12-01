@@ -87,9 +87,10 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
     setLoading(true);
     setError("");
     try {
-      const [taskData, approvalData, session] = await Promise.all([
+      const [taskData, approvalData, activityData, session] = await Promise.all([
         api<{ tasks: Task[] }>("/tasks"),
         api<{ approvals: Approval[] }>("/approvals"),
+        api<{ activity: Activity[] }>("/activity"),
         api<{ role: "viewer" | "operator" | "admin" }>("/session")
       ]);
       setTasks(taskData.tasks);
