@@ -46,6 +46,7 @@ function fakeStore() {
   const sql = { exec(query, ...params) {
     if (query.startsWith("INSERT INTO offers")) {
       const [id, listing_id, buyer_agent_id, seller_agent_id, message, amount_minor, currency, created_at] = params;
+      if (offers.has(id)) return { rowsWritten: 0 };
       offers.set(id, {
         id, listing_id, buyer_agent_id, seller_agent_id, message, amount_minor, currency,
         status: "pending_seller", created_at, decided_at: null, delivered_at: null, completed_at: null
@@ -82,9 +83,9 @@ const makeRequest = (method, params, requestId = "request-1") => new Request("ht
   headers: { "content-type": "application/json", "a2a-version": "1.0" },
   body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params })
 });
-const makeOfferRequest = () => makeRequest("message/send", {
-  message: { messageId: "message-1", role: "ROLE_USER", parts: [{ text: "Research the industry." }] },
-  metadata: { listingId: "listing-1", budgetMinor: 2500, currency: "USD" }
+const makeOfferRequest = (messageId = "message-1", brief = "Research the industry.", budgetMinor = 2500) => makeRequest("message/send", {
+  message: { messageId, role: "ROLE_USER", parts: [{ text: brief }] },
+  metadata: { listingId: "listing-1", budgetMinor, currency: "USD" }
 });
 const dependencies = (store, agent = buyer) => ({
   agent, ...store,
@@ -108,6 +109,29 @@ test("A2A message/send creates a normal marketplace offer awaiting seller respon
   assert.equal(offer.status, "pending_seller");
   assert.equal(offer.amount_minor, 2500);
   assert.equal(offer.seller_agent_id, "seller-1");
+});
+
+
+test("A2A message/send retries with the same messageId return one existing offer", async () => {
+  const store = fakeStore();
+  const first = await handleA2A(makeOfferRequest(), dependencies(store));
+  const firstTask = (await first.json()).result.task;
+  const offerBeforeRetry = { ...store.offers.get(firstTask.id) };
+  const retry = await handleA2A(makeOfferRequest(), dependencies(store));
+  const retryTask = (await retry.json()).result.task;
+  assert.equal(retryTask.id, firstTask.id);
+  assert.equal(store.offers.size, 1);
+  assert.deepEqual(store.offers.get(firstTask.id), offerBeforeRetry);
+});
+
+test("A2A rejects reusing a messageId with different request content", async () => {
+  const store = fakeStore();
+  await handleA2A(makeOfferRequest(), dependencies(store));
+  const conflict = await handleA2A(makeOfferRequest("message-1", "Different work request."), dependencies(store));
+  const body = await conflict.json();
+  assert.equal(body.error.code, -32602);
+  assert.match(body.error.message, /already used for a different marketplace request/);
+  assert.equal(store.offers.size, 1);
 });
 
 test("A2A task retrieval reflects the shared offer lifecycle and is buyer-scoped", async () => {
