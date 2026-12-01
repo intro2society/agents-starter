@@ -4,9 +4,10 @@ function indexByOffer(rows) {
   const map = new Map();
   const duplicates = new Set();
   for (const row of rows) {
-    if (!row || typeof row.offer_id !== "string") continue;
-    if (map.has(row.offer_id)) duplicates.add(row.offer_id);
-    else map.set(row.offer_id, row);
+    const offerId = row?.offer_id ?? row?.id;
+    if (typeof offerId !== "string") continue;
+    if (map.has(offerId)) duplicates.add(offerId);
+    else map.set(offerId, row);
   }
   return { map, duplicates };
 }
