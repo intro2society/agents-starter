@@ -23,3 +23,10 @@ test("admin console renders untrusted values using textContent", () => {
   assert.match(html, /textContent/);
   assert.doesNotMatch(html, /innerHTML/);
 });
+
+test("admin console requires typed confirmation before assigning the commission beneficiary", () => {
+  const html = createAdminPage();
+  assert.match(html, /ASSIGN 5% COMMISSION/);
+  assert.match(html, /ALL currently unassigned historical 5% commission accruals/);
+  assert.match(html, /previouslyUnassignedCommissionsAssigned/);
+});
