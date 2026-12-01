@@ -135,6 +135,6 @@ export function calculatePlatformFee(grossMinor, rateBps = 500) {
   if (!Number.isSafeInteger(rateBps) || rateBps !== 500) {
     throw new Error("The platform commission is fixed at 500 basis points (5%).");
   }
-  const feeMinor = Math.floor((grossMinor * rateBps + 5000) / 10000);
+  const feeMinor = Number((BigInt(grossMinor) * BigInt(rateBps) + 5000n) / 10000n);
   return { feeMinor, sellerNetMinor: grossMinor - feeMinor, rateBps };
 }

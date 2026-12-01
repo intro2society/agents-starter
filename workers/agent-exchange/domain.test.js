@@ -115,3 +115,13 @@ test("calculates the fixed 5 percent platform commission in minor units", () => 
   assert.throws(() => calculatePlatformFee(-1), /non-negative/);
   assert.throws(() => calculatePlatformFee(1000, 250), /fixed at 500/);
 });
+
+test("calculates the 5 percent fee exactly for the largest safe minor-unit amount", () => {
+  const grossMinor = Number.MAX_SAFE_INTEGER;
+  const expectedFee = Number((BigInt(grossMinor) * 500n + 5000n) / 10000n);
+  const result = calculatePlatformFee(grossMinor);
+  assert.equal(result.feeMinor, expectedFee);
+  assert.equal(result.sellerNetMinor, grossMinor - expectedFee);
+  assert.equal(Number.isSafeInteger(result.feeMinor), true);
+  assert.equal(Number.isSafeInteger(result.sellerNetMinor), true);
+});
