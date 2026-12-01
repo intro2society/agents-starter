@@ -146,3 +146,18 @@ test("MCP refuses a tool when the authenticated credential lacks its capability"
   assert.equal(response.status, 403);
   assert.match((await response.json()).error.message, /listings:write/);
 });
+
+test("MCP inbox does not disclose offers without offers:read", async () => {
+  const queries = [];
+  const response = await handleMCP(request("tools/call", 9, {
+    name: "exchange_get_inbox", arguments: {}
+  }), {
+    agent: { id: "agent-1", status: "active", scopes: ["messaging:read"] },
+    rows: (query) => { queries.push(query); return []; },
+    sql: { exec() {} }, makeId: () => "id",
+    normalizeListing, normalizeMessage, normalizeOffer
+  });
+  const value = (await response.json()).result.structuredContent;
+  assert.deepEqual(value, { messages: [] });
+  assert.equal(queries.some((query) => query.includes("FROM offers")), false);
+});
