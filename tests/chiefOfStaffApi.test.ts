@@ -15,7 +15,7 @@ const originalFetch = globalThis.fetch;
 globalThis.fetch = (async () => Response.json({ keys: [jwk] })) as typeof fetch;
 
 function encode(value: unknown): string {
-  return btoa(JSON.stringify(value)).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(JSON.stringify(value)).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
 }
 async function accessToken(email: string): Promise<string> {
   const header = encode({ alg: "RS256", kid: "test-key", typ: "JWT" });
@@ -26,7 +26,7 @@ async function accessToken(email: string): Promise<string> {
   const bytes = new Uint8Array(signature);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return signingInput + "." + btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return signingInput + "." + btoa(binary).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
 }
 function makeEnv() {
   return {
