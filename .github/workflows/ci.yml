@@ -86,6 +86,12 @@ jobs:
       - name: Validate Agent Exchange Wrangler configuration
         run: npx wrangler deploy --dry-run --config wrangler.exchange.jsonc
 
+      - name: Test TheIntro2Society public agent endpoint
+        run: node --test workers/theintrosociety-agent/worker.test.js
+
+      - name: Validate TheIntro2Society agent Wrangler configuration
+        run: npx wrangler deploy --dry-run --config wrangler.theintrosociety-agent.jsonc
+
       - name: Test internal service hub routing
         run: node --test workers/service-hub/worker.test.js
 
