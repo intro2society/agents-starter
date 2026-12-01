@@ -198,6 +198,7 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
             <p className="text-[10px] font-bold uppercase tracking-[.22em] text-violet-200/70">The Intro2Society · Internal operations</p>
             <h1 className="mt-2 text-3xl font-semibold tracking-tight">Chief of Staff</h1>
             <p className="mt-2 text-sm text-white/55">Shared organization task register and approval queue</p>
+            {role && <p className="mt-2 text-[10px] font-semibold uppercase tracking-[.16em] text-emerald-200/65">Verified Cloudflare Access role: {role}</p>}
           </div>
           <div className="flex gap-2">
             <button onClick={() => void refresh()} className="rounded-full border border-white/15 px-4 py-2 text-xs font-semibold hover:bg-white/5">Refresh</button>
