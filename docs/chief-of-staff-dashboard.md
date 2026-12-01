@@ -35,3 +35,12 @@ A future authenticated chat-to-organization integration must pass a verifiable A
 ## Dependency security verification
 
 On 2026-12-01, the repository dependency update workflow upgraded the locked cross-spawn package from 7.0.6 to 7.1.2, beyond the vendor's fixed 7.1.0 release for GHSA-ghv9-86vm-4v8m. The post-update npm audit reported zero vulnerabilities. The same workflow completed formatting, type-checking, automated tests, and the application build successfully. This is a point-in-time verification; rerun the dependency audit as part of ongoing maintenance.
+
+
+## Administrator approval decisions
+
+The API exposes a verified `GET /api/chief-of-staff/session` response containing only the role derived from the signed Cloudflare Access JWT and the server-side role allowlists. The dashboard uses this response to show decision controls only to administrators; this is a presentation aid, not an authorization boundary.
+
+Approval decisions are restricted again by the API to the administrator role. The decision endpoint also requires the exact confirmation phrase `I CONFIRM THIS DECISION`. The store accepts only `approved` or `rejected` decisions for requests that are still pending, and records the resolving administrator and timestamp. It returns `executed: false`; a decision changes the governance record only and never runs the proposed action.
+
+Task owner values are role categories, not assigned individual people. The dashboard shows the creating and last-updating identities for audit context. Task status is a planning record and is not proof that work was performed or an external action completed.
