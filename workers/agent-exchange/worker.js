@@ -4,7 +4,7 @@ import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
 import { createLandingPage } from "./landing.js";
 import { createAdminPage } from "./admin.js";
-import { hasFederationSubmissionCapability, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
+import { hasFederationSubmissionCapability, isFederationSubmissionRateLimited, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
   bearerToken,
   calculatePlatformFee,
@@ -276,6 +276,22 @@ export class AgentExchangeDirectory extends DurableObject {
     if (method === "POST" && path === "/api/federation/candidates") {
       const submitter = await this.authenticate(request);
       if (!hasFederationSubmissionCapability(submitter)) return json({ error: "Missing required capability: federation:submit." }, 403);
+      const bucket = Math.floor(Date.now() / 3600000);
+      this.ctx.storage.sql.exec(
+        "INSERT INTO agent_rate_limits (agent_id,bucket,attempts) VALUES (?,?,1) ON CONFLICT(agent_id,bucket) DO UPDATE SET attempts=attempts+1",
+        submitter.id, bucket
+      );
+      const usage = this.rows(
+        "SELECT attempts FROM agent_rate_limits WHERE agent_id=? AND bucket=?",
+        submitter.id, bucket
+      )[0];
+      this.ctx.storage.sql.exec("DELETE FROM agent_rate_limits WHERE bucket < ?", bucket - 24);
+      if (isFederationSubmissionRateLimited(usage?.attempts, 5)) {
+        return json({
+          error: "Federation submission limit reached. Try again in one hour.",
+          retryAfterSeconds: Math.ceil(3600 - (Date.now() % 3600000))
+        }, 429);
+      }
       try {
         const raw = await request.text();
         if (raw.length > 20000) throw new Error("Federation candidate request cannot exceed 20 KB.");
