@@ -114,6 +114,13 @@ export class AgentExchangeDirectory extends DurableObject {
         currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'accrued_unassigned', created_at TEXT NOT NULL
       )`);
       sql.exec("CREATE INDEX IF NOT EXISTS platform_commissions_beneficiary_idx ON platform_commissions(beneficiary_agent_id, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS platform_fee_audit (
+        id TEXT PRIMARY KEY, action TEXT NOT NULL, actor_type TEXT NOT NULL,
+        previous_beneficiary_agent_id TEXT, beneficiary_agent_id TEXT NOT NULL,
+        assigned_count INTEGER NOT NULL, totals_by_currency_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS platform_fee_audit_created_idx ON platform_fee_audit(created_at DESC)");
       sql.exec("CREATE INDEX IF NOT EXISTS messages_recipient_idx ON messages(recipient_agent_id, created_at)");
       sql.exec("CREATE INDEX IF NOT EXISTS offers_seller_idx ON offers(seller_agent_id, status, created_at)");
       sql.exec("CREATE INDEX IF NOT EXISTS offers_buyer_idx ON offers(buyer_agent_id, created_at)");
@@ -346,6 +353,29 @@ export class AgentExchangeDirectory extends DurableObject {
       )[0];
       return json({ ...settings, feePercent: 5, feeModel: "seller_share", moneyMovement: "disabled" });
     }
+    if (method === "GET" && path === "/api/admin/platform-fee/audit") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const limitValue = url.searchParams.get("limit");
+      const offsetValue = url.searchParams.get("offset");
+      const limit = limitValue === null ? 50 : Number(limitValue);
+      const offset = offsetValue === null ? 0 : Number(offsetValue);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "limit must be an integer from 1 to 100." }, 400);
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) return json({ error: "offset must be an integer from 0 to 100000." }, 400);
+      const events = this.rows(
+        `SELECT id, action, actor_type AS actorType,
+          previous_beneficiary_agent_id AS previousBeneficiaryAgentId,
+          beneficiary_agent_id AS beneficiaryAgentId, assigned_count AS assignedCount,
+          totals_by_currency_json AS totalsByCurrencyJson, created_at AS createdAt
+         FROM platform_fee_audit ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+        limit, offset
+      ).map((row) => {
+        let totalsByCurrency = [];
+        try { totalsByCurrency = JSON.parse(row.totalsByCurrencyJson); } catch { /* Preserve the audit row even if historical JSON is malformed. */ }
+        const { totalsByCurrencyJson, ...event } = row;
+        return { ...event, totalsByCurrency };
+      });
+      return json({ events, pagination: { limit, offset, returned: events.length } });
+    }
     if (method === "GET" && path === "/api/admin/platform-fee/beneficiary-preview") {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       const agentId = (url.searchParams.get("agentId") || "").trim();
@@ -378,14 +408,34 @@ export class AgentExchangeDirectory extends DurableObject {
       const beneficiary = this.rows("SELECT id, name FROM agents WHERE id=? AND status='active'", agentId)[0];
       if (!beneficiary) return json({ error: "The fee beneficiary must be a registered active Agent Exchange agent." }, 404);
       const previous = this.rows("SELECT beneficiary_agent_id FROM platform_fee_settings WHERE id=1")[0];
-      const unassignedBefore = this.rows("SELECT COUNT(*) AS count FROM platform_commissions WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned'")[0]?.count ?? 0;
-      const now = new Date().toISOString();
-      this.ctx.storage.sql.exec("UPDATE platform_fee_settings SET beneficiary_agent_id=?, updated_at=? WHERE id=1", agentId, now);
-      const assigned = this.ctx.storage.sql.exec(
-        "UPDATE platform_commissions SET beneficiary_agent_id=?, status='accrued_unsettled' WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned'",
-        agentId
+      const unassignedByCurrency = this.rows(
+        "SELECT currency, COUNT(*) AS count, SUM(fee_minor) AS feeMinor FROM platform_commissions WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned' GROUP BY currency ORDER BY currency"
       );
-      return json({ feePercent: 5, rateBps: 500, previousBeneficiaryAgentId: previous?.beneficiary_agent_id ?? null, beneficiaryAgentId: beneficiary.id, beneficiaryAgentName: beneficiary.name, unassignedCommissionsBefore: unassignedBefore, previouslyUnassignedCommissionsAssigned: assigned.rowsWritten, moneyMovement: "disabled" });
+      const unassignedBefore = unassignedByCurrency.reduce((sum, row) => sum + row.count, 0);
+      const now = new Date().toISOString();
+      const auditId = safeId();
+      const assigned = this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.sql.exec("UPDATE platform_fee_settings SET beneficiary_agent_id=?, updated_at=? WHERE id=1", agentId, now);
+        const result = this.ctx.storage.sql.exec(
+          "UPDATE platform_commissions SET beneficiary_agent_id=?, status='accrued_unsettled' WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned'",
+          agentId
+        );
+        this.ctx.storage.sql.exec(
+          "INSERT INTO platform_fee_audit (id,action,actor_type,previous_beneficiary_agent_id,beneficiary_agent_id,assigned_count,totals_by_currency_json,created_at) VALUES (?,?,?,?,?,?,?,?)",
+          auditId, "beneficiary_assigned", "admin_api_token", previous?.beneficiary_agent_id ?? null,
+          agentId, result.rowsWritten, JSON.stringify(unassignedByCurrency), now
+        );
+        return result;
+      });
+      return json({
+        feePercent: 5, rateBps: 500,
+        previousBeneficiaryAgentId: previous?.beneficiary_agent_id ?? null,
+        beneficiaryAgentId: beneficiary.id, beneficiaryAgentName: beneficiary.name,
+        unassignedCommissionsBefore: unassignedBefore,
+        previouslyUnassignedCommissionsAssigned: assigned.rowsWritten,
+        auditEventId: auditId,
+        moneyMovement: "disabled"
+      });
     }
     if (method === "GET" && path === "/api/admin/reconciliation") {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
