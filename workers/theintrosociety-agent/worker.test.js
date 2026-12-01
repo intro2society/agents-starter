@@ -18,7 +18,7 @@ test("root, health, and Agent Card expose a public HTTPS identity", async () => 
   const card = await cardResponse.json();
   assert.equal(card.name, "TheIntro2Society");
   assert.equal(card.protocolVersion, "1.0");
-  assert.equal(card.additionalInterfaces[0].url, origin + "/a2a/v1");
+  assert.equal(card.supportedInterfaces[0].url, origin + "/a2a/v1");
   assert.ok(card.skills.some((skill) => skill.id === "platform-coordination"));
 });
 
