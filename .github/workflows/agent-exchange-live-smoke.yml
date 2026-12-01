@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   smoke:
-    if: github.event.pull_request.head.ref == 'ops/agent-exchange-live-smoke-domain'
+    if: github.event.pull_request.head.ref == 'ops/agent-exchange-live-smoke-domain' || github.event.pull_request.head.ref == 'integration/dec-2026-pr80-pr81-pr83'
     name: Verify public Agent Exchange endpoints
     runs-on: ubuntu-latest
     steps:
