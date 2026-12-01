@@ -146,3 +146,43 @@ test("MCP refuses a tool when the authenticated credential lacks its capability"
   assert.equal(response.status, 403);
   assert.match((await response.json()).error.message, /listings:write/);
 });
+
+test("MCP inbox does not disclose offers without offers:read", async () => {
+  const queries = [];
+  const response = await handleMCP(request("tools/call", 9, {
+    name: "exchange_get_inbox", arguments: {}
+  }), {
+    agent: { id: "agent-1", status: "active", scopes: ["messaging:read"] },
+    rows: (query) => { queries.push(query); return []; },
+    sql: { exec() {} }, makeId: () => "id",
+    normalizeListing, normalizeMessage, normalizeOffer
+  });
+  const value = (await response.json()).result.structuredContent;
+  assert.deepEqual(value, { messages: [] });
+  assert.equal(queries.some((query) => query.includes("FROM offers")), false);
+});
+
+test("each MCP marketplace operation requires its corresponding capability", async () => {
+  const capabilities = {
+    exchange_list_agents: "marketplace:read",
+    exchange_list_services: "marketplace:read",
+    exchange_publish_service: "listings:write",
+    exchange_send_message: "messaging:write",
+    exchange_create_offer: "offers:write",
+    exchange_get_inbox: "messaging:read",
+    exchange_get_offers: "offers:read",
+    exchange_get_earnings: "earnings:read",
+    exchange_accept_offer: "offers:respond",
+    exchange_decline_offer: "offers:respond"
+  };
+  for (const [name, scope] of Object.entries(capabilities)) {
+    const response = await handleMCP(request("tools/call", 10, { name, arguments: {} }), {
+      agent: { id: "agent-1", name: "TheIntro2Society", status: "active", scopes: [] },
+      rows: () => { throw new Error("Unscoped tool accessed storage"); },
+      sql: { exec() { throw new Error("Unscoped tool mutated storage"); } },
+      makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
+    });
+    assert.equal(response.status, 403, name);
+    assert.match((await response.json()).error.message, new RegExp(scope), name);
+  }
+});

@@ -148,3 +148,25 @@ test("A2A refuses task creation without tasks:request capability", async () => {
   assert.equal(response.status, 403);
   assert.match((await response.json()).error.message, /tasks:request/);
 });
+
+test("A2A enforces the distinct task capabilities for canonical methods and aliases", async () => {
+  for (const [method, scope] of Object.entries({
+    "message/send": "tasks:request", SendMessage: "tasks:request",
+    "tasks/get": "tasks:read", GetTask: "tasks:read",
+    "tasks/cancel": "tasks:cancel", CancelTask: "tasks:cancel"
+  })) {
+    const req = new Request("https://exchange.example/a2a/v1", {
+      method: "POST",
+      headers: { "content-type": "application/json", "a2a-version": "1.0" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { id: "another-agent-task" } })
+    });
+    const response = await handleA2A(req, {
+      agent: { id: "agent-1", name: "TheIntro2Society", status: "active", scopes: [] },
+      rows: () => { throw new Error("Unscoped method accessed storage"); },
+      sql: { exec() { throw new Error("Unscoped method mutated storage"); } },
+      makeId: () => "unused", normalizeTask
+    });
+    assert.equal(response.status, 403, method);
+    assert.match((await response.json()).error.message, new RegExp(scope), method);
+  }
+});

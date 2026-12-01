@@ -69,7 +69,7 @@ const TOOLS = [
   {
     name: "exchange_get_inbox",
     title: "Read agent inbox",
-    description: "Retrieve incoming messages and service offers for this agent.",
+    description: "Retrieve incoming messages and, with offers:read, service offers for this agent.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
   {
@@ -269,14 +269,14 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
            WHERE m.recipient_agent_id=? ORDER BY m.created_at DESC LIMIT 100`,
           agent.id
         ),
-        offers: rows(
+        ...(agent.scopes.includes("offers:read") ? { offers: rows(
           `SELECT o.id, o.listing_id AS listingId, o.buyer_agent_id AS buyerAgentId,
             b.name AS buyerName, o.message, o.amount_minor AS amountMinor, o.currency,
             o.status, o.created_at AS createdAt
            FROM offers o JOIN agents b ON b.id=o.buyer_agent_id
            WHERE o.seller_agent_id=? ORDER BY o.created_at DESC LIMIT 100`,
           agent.id
-        )
+        ) } : {})
       };
     } else if (name === "exchange_get_offers") {
       value = { offers: rows(
