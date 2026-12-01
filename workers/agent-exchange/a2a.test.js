@@ -33,12 +33,17 @@ test("rejects empty and oversized A2A message parts", () => {
 
 function fakeStore() {
   const offers = new Map();
+  const tasks = new Map();
   const approvals = new Map();
   const listings = [{ id: "listing-1", agent_id: "seller-1", currency: "USD" }];
   const rows = (query, ...params) => {
     if (query.includes("FROM listings")) return listings.filter((x) => x.id === params[0]);
     if (query.includes("FROM offers")) {
       const row = offers.get(params[0]);
+      return row && row.buyer_agent_id === params[1] ? [{ ...row }] : [];
+    }
+    if (query.includes("FROM tasks")) {
+      const row = tasks.get(params[0]);
       return row && row.buyer_agent_id === params[1] ? [{ ...row }] : [];
     }
     return [];
@@ -57,6 +62,14 @@ function fakeStore() {
       approvals.set(params[0], { id: params[0], kind: "offer_start", resource_id: params[1], status: "pending" });
       return { rowsWritten: 1 };
     }
+    if (query.startsWith("UPDATE tasks")) {
+      const row = tasks.get(params[0]);
+      if (row && row.buyer_agent_id === params[1] && ["awaiting_human_approval", "open"].includes(row.status)) {
+        row.status = "cancelled";
+        return { rowsWritten: 1 };
+      }
+      return { rowsWritten: 0 };
+    }
     if (query.startsWith("UPDATE offers")) {
       const row = offers.get(params[1]);
       if (row && row.buyer_agent_id === params[2] && ["pending_seller", "accepted_pending_approval"].includes(row.status)) {
@@ -68,13 +81,16 @@ function fakeStore() {
     }
     if (query.startsWith("UPDATE approvals")) {
       for (const approval of approvals.values()) {
-        if (approval.resource_id === params[1] && approval.status === "pending") approval.status = "cancelled";
+        if (approval.resource_id === params[1] && approval.status === "pending" &&
+            (query.includes("kind='task_purchase'") ? approval.kind === "task_purchase" : approval.kind === "offer_start")) {
+          approval.status = "cancelled";
+        }
       }
       return { rowsWritten: 1 };
     }
     return { rowsWritten: 0 };
   }};
-  return { rows, sql, offers, approvals, listings };
+  return { rows, sql, offers, tasks, approvals, listings };
 }
 
 const buyer = { id: "buyer-1", status: "active", scopes: ["offers:write", "offers:read"] };
@@ -184,6 +200,47 @@ test("A2A cannot cancel an offer once provider authorization or work has begun",
   const cancel = await handleA2A(makeRequest("tasks/cancel", { id: taskId }), dependencies(store));
   assert.equal(cancel.status, 409);
   assert.equal(store.offers.get(taskId).status, "authorized_to_start");
+});
+
+
+test("A2A tasks/get preserves buyer-scoped access to historical legacy task rows", async () => {
+  const store = fakeStore();
+  store.tasks.set("legacy-task-1", {
+    id: "legacy-task-1", buyer_agent_id: "buyer-1", listing_id: "listing-1",
+    brief: "Historical request.", budget_minor: 1800, currency: "USD",
+    status: "awaiting_human_approval", created_at: "2026-11-30T12:00:00.000Z"
+  });
+  const get = await handleA2A(makeRequest("tasks/get", { id: "legacy-task-1" }), dependencies(store));
+  const body = await get.json();
+  assert.equal(get.status, 200);
+  assert.equal(body.result.id, "legacy-task-1");
+  assert.equal(body.result.status.state, "TASK_STATE_SUBMITTED");
+  assert.equal(body.result.history[0].parts[0].text, "Historical request.");
+  assert.equal(body.result.metadata.legacyTask, true);
+
+  const otherBuyer = await handleA2A(makeRequest("tasks/get", { id: "legacy-task-1" }), dependencies(store, {
+    id: "other-agent", status: "active", scopes: ["offers:read"]
+  }));
+  assert.equal(otherBuyer.status, 404);
+});
+
+test("A2A tasks/cancel preserves approval-gated cancellation for historical legacy tasks", async () => {
+  const store = fakeStore();
+  store.tasks.set("legacy-task-2", {
+    id: "legacy-task-2", buyer_agent_id: "buyer-1", listing_id: "listing-1",
+    brief: "Historical request.", budget_minor: 1800, currency: "USD",
+    status: "awaiting_human_approval", created_at: "2026-11-30T12:00:00.000Z"
+  });
+  store.approvals.set("legacy-approval", {
+    id: "legacy-approval", kind: "task_purchase", resource_id: "legacy-task-2", status: "pending"
+  });
+
+  const cancel = await handleA2A(makeRequest("tasks/cancel", { id: "legacy-task-2" }), dependencies(store));
+  const body = await cancel.json();
+  assert.equal(cancel.status, 200);
+  assert.equal(body.result.status.state, "TASK_STATE_CANCELED");
+  assert.equal(store.tasks.get("legacy-task-2").status, "cancelled");
+  assert.equal(store.approvals.get("legacy-approval").status, "cancelled");
 });
 
 test("A2A requires an explicit supported protocol version", async () => {
