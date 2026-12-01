@@ -1,4 +1,4 @@
-import { isPublicHttpsUrl } from "./webResearch";
+import { isPublicHttpsUrl } from "./webResearch.ts";
 
 const SUPPORTED_DOCUMENT_EXTENSIONS = new Set([
   "pdf",
