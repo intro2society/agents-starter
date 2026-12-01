@@ -284,15 +284,24 @@ export function ProbateSearch() {
                 </label>
                 <label className="text-xs text-white/55">
                   State
-                  <select
-                    required
-                    value={searchState}
-                    onChange={(e) => setSearchState(e.target.value)}
-                    disabled={directoryStatus !== "ready"}
-                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#191a18] px-3 py-2.5 text-sm text-white disabled:opacity-50"
-                  >
-                    {courtDirectory.map((entry) => <option key={entry.code} value={entry.state}>{entry.state}</option>)}
-                  </select>
+                  {directoryStatus === "ready" ? (
+                    <select
+                      required
+                      value={searchState}
+                      onChange={(e) => setSearchState(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-white/15 bg-[#191a18] px-3 py-2.5 text-sm text-white"
+                    >
+                      {courtDirectory.map((entry) => <option key={entry.code} value={entry.state}>{entry.state}</option>)}
+                    </select>
+                  ) : (
+                    <input
+                      required
+                      value={searchState}
+                      onChange={(e) => setSearchState(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-white/15 bg-black/25 px-3 py-2.5 text-sm text-white"
+                      placeholder="Enter state name"
+                    />
+                  )}
                 </label>
                 <label className="text-xs text-white/55">
                   County / locality
@@ -408,15 +417,24 @@ export function ProbateSearch() {
                 </label>
                 <label className="text-xs text-white/55">
                   State *
-                  <select
-                    required
-                    value={form.state}
-                    onChange={(e) => setForm({ ...form, state: e.target.value })}
-                    disabled={directoryStatus !== "ready"}
-                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#191a18] px-3 py-2.5 text-sm text-white disabled:opacity-50"
-                  >
-                    {courtDirectory.map((entry) => <option key={entry.code} value={entry.state}>{entry.state}</option>)}
-                  </select>
+                  {directoryStatus === "ready" ? (
+                    <select
+                      required
+                      value={form.state}
+                      onChange={(e) => setForm({ ...form, state: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-white/15 bg-[#191a18] px-3 py-2.5 text-sm text-white"
+                    >
+                      {courtDirectory.map((entry) => <option key={entry.code} value={entry.state}>{entry.state}</option>)}
+                    </select>
+                  ) : (
+                    <input
+                      required
+                      value={form.state}
+                      onChange={(e) => setForm({ ...form, state: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-white/15 bg-black/25 px-3 py-2.5 text-sm text-white"
+                      placeholder="Enter state name"
+                    />
+                  )}
                 </label>
                 <label className="text-xs text-white/55">
                   County / locality *
@@ -612,7 +630,7 @@ export function ProbateSearch() {
                         {lead.decedent}
                       </h3>
                       <p className="mt-1 text-sm text-white/55">
-                        {lead.locality}
+                        {lead.locality}, {lead.state}
                         {lead.caseNumber ? ` · Ref: ${lead.caseNumber}` : ""}
                       </p>
                       {lead.propertyAddress && (
