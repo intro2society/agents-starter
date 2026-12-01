@@ -20,7 +20,7 @@ test("reconciles a completed sale and keeps currency totals separate", () => {
   const result = reconcileAccounting({ offers: [offer], ledgerEntries: [ledger], commissions: [commission] });
   assert.equal(result.anomalousRecordCount, 0);
   assert.deepEqual(result.totalsByCurrency, [{
-    currency: "USD", recordCount: 1, grossMinor: 10000, feeMinor: 500, sellerNetMinor: 9500
+    currency: "USD", recordCount: 1, grossMinor: "10000", feeMinor: "500", sellerNetMinor: "9500"
   }]);
   assert.equal(result.moneyMovement, "disabled");
 });
