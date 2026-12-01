@@ -22,6 +22,10 @@ import { fetchProbateDirectory } from "./probateDirectory";
 import { crawlRenderedWebsite, createBrowserResearchTools, type BrowserBinding } from "./webResearch";
 import { handleWebResearchApi, performWebResearch } from "./webResearchApi";
 import { CHIEF_OF_STAFF_SYSTEM_PROMPT } from "./chiefOfStaff";
+import { handleChiefOfStaffApiRequest } from "./chiefOfStaffApi";
+import { ChiefOfStaffStore } from "./chiefOfStaffStore";
+
+export { ChiefOfStaffStore };
 
 type ResearchRpcEnvironment = Env & {
   API_RATE_LIMITER?: {
@@ -1021,6 +1025,8 @@ export default {
         });
       }
     }
+    const chiefOfStaffResponse = await handleChiefOfStaffApiRequest(request, env);
+    if (chiefOfStaffResponse) return chiefOfStaffResponse;
     const webResearchResponse = await handleWebResearchApi(request, env);
     if (webResearchResponse) return webResearchResponse;
     const featureResponse = await handleFeatureApiRequest(request, env);
