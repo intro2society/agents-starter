@@ -54,7 +54,7 @@ test("MCP server/discover advertises the modern protocol and authenticated capab
 test("MCP server/discover accepts requests without optional clientInfo", async () => {
   const base = request("server/discover", 10);
   const payload = await base.json();
-  delete payload.params._meta[META_CLIENT];
+  delete payload.params._meta["io.modelcontextprotocol/clientInfo"];
   const withoutClientInfo = new Request("https://exchange.example/mcp", {
     method: "POST",
     headers: base.headers,
@@ -78,7 +78,7 @@ test("MCP server/discover accepts requests without optional clientInfo", async (
 test("MCP rejects malformed clientInfo when the optional field is present", async () => {
   const base = request("server/discover", 11);
   const payload = await base.json();
-  payload.params._meta[META_CLIENT] = { name: "test-client" };
+  payload.params._meta["io.modelcontextprotocol/clientInfo"] = { name: "test-client" };
   const malformedClientInfo = new Request("https://exchange.example/mcp", {
     method: "POST",
     headers: base.headers,
