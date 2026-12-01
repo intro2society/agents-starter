@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   check:
-    if: !startsWith(github.head_ref, 'security/dependency-update-pr') || github.actor == 'github-actions[bot]'
+    if: ${{ !startsWith(github.head_ref, 'security/dependency-update-pr') || github.actor == 'github-actions[bot]' }}
     name: TypeScript, lint, format, tests, and build
     runs-on: ubuntu-latest
     steps:
