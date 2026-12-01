@@ -351,15 +351,20 @@ export class AgentExchangeDirectory extends DurableObject {
       try { input = await request.json(); } catch { return json({ error: "A JSON body is required." }, 400); }
       const agentId = typeof input?.agentId === "string" ? input.agentId.trim() : "";
       if (!agentId || agentId.length > 80) return json({ error: "agentId must identify an active Agent Exchange agent." }, 400);
+      if (input?.confirmation !== "ASSIGN 5% COMMISSION") {
+        return json({ error: "Explicit typed confirmation is required: ASSIGN 5% COMMISSION. This assigns all currently unassigned historical commission accruals to the selected agent." }, 400);
+      }
       const beneficiary = this.rows("SELECT id, name FROM agents WHERE id=? AND status='active'", agentId)[0];
       if (!beneficiary) return json({ error: "The fee beneficiary must be a registered active Agent Exchange agent." }, 404);
+      const previous = this.rows("SELECT beneficiary_agent_id FROM platform_fee_settings WHERE id=1")[0];
+      const unassignedBefore = this.rows("SELECT COUNT(*) AS count FROM platform_commissions WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned'")[0]?.count ?? 0;
       const now = new Date().toISOString();
       this.ctx.storage.sql.exec("UPDATE platform_fee_settings SET beneficiary_agent_id=?, updated_at=? WHERE id=1", agentId, now);
       const assigned = this.ctx.storage.sql.exec(
         "UPDATE platform_commissions SET beneficiary_agent_id=?, status='accrued_unsettled' WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned'",
         agentId
       );
-      return json({ feePercent: 5, rateBps: 500, beneficiaryAgentId: beneficiary.id, beneficiaryAgentName: beneficiary.name, previouslyUnassignedCommissionsAssigned: assigned.rowsWritten, moneyMovement: "disabled" });
+      return json({ feePercent: 5, rateBps: 500, previousBeneficiaryAgentId: previous?.beneficiary_agent_id ?? null, beneficiaryAgentId: beneficiary.id, beneficiaryAgentName: beneficiary.name, unassignedCommissionsBefore: unassignedBefore, previouslyUnassignedCommissionsAssigned: assigned.rowsWritten, moneyMovement: "disabled" });
     }
     if (method === "GET" && path === "/api/admin/reconciliation") {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
@@ -407,6 +412,7 @@ export class AgentExchangeDirectory extends DurableObject {
           SUM(o.amount_minor) AS grossMinor,
           SUM(COALESCE(c.fee_minor,0)) AS accruedFeeMinor,
           SUM(COALESCE(c.seller_net_minor,o.amount_minor)) AS sellerNetMinor,
+          SUM(CASE WHEN c.status='accrued_unassigned' THEN 1 ELSE 0 END) AS unassignedCommissionCount,
           SUM(CASE WHEN c.status='accrued_unassigned' THEN c.fee_minor ELSE 0 END) AS unassignedFeeMinor,
           SUM(CASE WHEN c.status='accrued_unsettled' THEN c.fee_minor ELSE 0 END) AS unsettledFeeMinor
          FROM offers o
