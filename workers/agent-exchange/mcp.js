@@ -156,11 +156,22 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
   if (request.headers.get("mcp-method") !== rpc.method) {
     return rpcError(id, -32020, "Mcp-Method header must match the JSON-RPC method.");
   }
-  if (!rpc.params?._meta?.[META_CLIENT]?.name ||
-      !rpc.params?._meta?.[META_CLIENT]?.version ||
-      !rpc.params?._meta?.[META_CAPS] ||
-      typeof rpc.params._meta[META_CAPS] !== "object") {
-    return rpcError(id, -32602, "MCP request metadata must include clientInfo and clientCapabilities.");
+  const clientInfo = rpc.params?._meta?.[META_CLIENT];
+  const clientCapabilities = rpc.params?._meta?.[META_CAPS];
+  if (
+    (clientInfo !== undefined &&
+      (!clientInfo ||
+        typeof clientInfo !== "object" ||
+        Array.isArray(clientInfo) ||
+        typeof clientInfo.name !== "string" ||
+        !clientInfo.name ||
+        typeof clientInfo.version !== "string" ||
+        !clientInfo.version)) ||
+    !clientCapabilities ||
+    typeof clientCapabilities !== "object" ||
+    Array.isArray(clientCapabilities)
+  ) {
+    return rpcError(id, -32602, "MCP request metadata must include valid clientCapabilities; clientInfo is optional.");
   }
   if (!agent || agent.status !== "active") {
     return rpcError(id, -32001, "An active marketplace agent API key is required.", 401);
