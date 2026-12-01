@@ -1,10 +1,10 @@
 name: Deploy agent-starter
 
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
-    branches: [main]
+  workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: false
   workflow_dispatch:
 
 permissions:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     name: Deploy Cloudflare agent Worker
     runs-on: ubuntu-latest
     steps:
@@ -30,24 +30,34 @@ jobs:
 
       - name: Check out tested commit
         if: steps.credentials.outputs.available == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+          ref: ${{ github.sha }}
 
       - name: Set up Node.js
         if: steps.credentials.outputs.available == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
         with:
           node-version: 22
           cache: npm
 
+      - name: Upgrade npm for release-age policy support
+        if: steps.credentials.outputs.available == 'true'
+        run: npm install --global npm@11.17.0 --ignore-scripts
+
+      - name: Record npm version used for dependency installs
+        if: steps.credentials.outputs.available == 'true'
+        run: |
+          npm --version
+
       - name: Install dependencies
         if: steps.credentials.outputs.available == 'true'
-        run: npm ci
+        run: npm ci --min-release-age=7
 
       - name: Deploy to Cloudflare Workers
         if: steps.credentials.outputs.available == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@da0e0dfe58b7a431659754fdf3f186c529afbe65 # v3.14.1
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: "6d121e7041ead643e98f3562a9866c0a"
@@ -55,7 +65,7 @@ jobs:
 
       - name: Deploy Agent Exchange Worker
         if: steps.credentials.outputs.available == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@da0e0dfe58b7a431659754fdf3f186c529afbe65 # v3.14.1
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: "6d121e7041ead643e98f3562a9866c0a"
@@ -82,7 +92,7 @@ jobs:
 
       - name: Deploy internal service hub
         if: steps.credentials.outputs.available == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@da0e0dfe58b7a431659754fdf3f186c529afbe65 # v3.14.1
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: "6d121e7041ead643e98f3562a9866c0a"
@@ -90,7 +100,7 @@ jobs:
 
       - name: Deploy nationwide probate research Worker
         if: steps.credentials.outputs.available == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@da0e0dfe58b7a431659754fdf3f186c529afbe65 # v3.14.1
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: "6d121e7041ead643e98f3562a9866c0a"

@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { addVaryOrigin, isAllowedOrigin } from "./cors.js";
 import { handleA2A } from "./a2a.js";
 import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
@@ -750,8 +751,8 @@ export default {
     const url = new URL(request.url);
     const allowedOrigin = env.ALLOWED_ORIGIN;
     const origin = request.headers.get("origin");
-    const isSameOrigin = origin === url.origin;
-    const originAllowed = !origin || !allowedOrigin || origin === allowedOrigin || isSameOrigin;
+    // Allow non-browser clients, same-origin requests, and the configured site only.
+    const originAllowed = isAllowedOrigin(origin, url.origin, allowedOrigin);
     if (!originAllowed) {
       return new Response("Origin not allowed.", { status: 403 });
     }
@@ -759,20 +760,23 @@ export default {
       return new Response(null, {
         status: 204,
         headers: {
-          "access-control-allow-origin": origin && originAllowed ? origin : (allowedOrigin || "*"),
+          ...(origin && originAllowed ? { "access-control-allow-origin": origin } : {}),
           "access-control-allow-methods": "GET, POST, OPTIONS",
           "access-control-allow-headers": "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version",
-          "access-control-max-age": "86400"
+          "access-control-max-age": "86400",
+          "vary": "Origin"
         }
       });
     }
     const withCors = (response) => {
       const headers = new Headers(response.headers);
       if (origin && originAllowed) {
+        // Exact origin validation is enforced above by isAllowedOrigin before this echo.
+        // nosemgrep: javascript.express.security.cors-misconfiguration.cors-misconfiguration
         headers.set("access-control-allow-origin", origin);
         headers.set("access-control-allow-headers", "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version");
         headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
-        headers.append("vary", "Origin");
+        addVaryOrigin(headers);
       }
       return new Response(response.body, {
         status: response.status,

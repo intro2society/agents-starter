@@ -23,16 +23,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
         with:
           node-version: 22
           cache: npm
 
+      - name: Upgrade npm for release-age policy support
+        run: npm install --global npm@11.17.0 --ignore-scripts
+
+      - name: Record npm version used for dependency installs
+        run: |
+          npm --version
+
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --min-release-age=7
 
       - name: Report dependency advisories
         continue-on-error: true
@@ -61,6 +68,9 @@ jobs:
 
       - name: Validate nationwide probate scraper Wrangler configuration
         run: npx wrangler deploy --dry-run --config wrangler.scraper.jsonc
+
+      - name: Test Agent Exchange CORS policy
+        run: node --test workers/agent-exchange/cors.test.js
 
       - name: Test Agent Exchange validation
         run: node --test workers/agent-exchange/domain.test.js
@@ -112,21 +122,24 @@ jobs:
       contents: write
     steps:
       - name: Check out dependency branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           ref: ${{ github.head_ref }}
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
         with:
           node-version: 22
           cache: npm
 
+      - name: Upgrade npm for release-age policy support
+        run: npm install --global npm@11.17.0 --ignore-scripts
+
       - name: Update dependencies and lockfile
         run: |
-          npm install --legacy-peer-deps
-          npm update streamdown @hono/node-server katex mermaid --legacy-peer-deps || true
-          npm audit fix --legacy-peer-deps || true
+          npm install --legacy-peer-deps --min-release-age=7
+          npm update streamdown @hono/node-server katex mermaid --legacy-peer-deps --min-release-age=7 || true
+          npm audit fix --legacy-peer-deps --min-release-age=7 || true
 
       - name: Format, type-check, test, and build
         run: |
@@ -152,3 +165,11 @@ jobs:
             git commit -m "security: update vulnerable dependencies"
             git push origin HEAD:"$GITHUB_HEAD_REF"
           fi
+
+  deploy:
+    name: Deploy after validated main push
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy.yml
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
