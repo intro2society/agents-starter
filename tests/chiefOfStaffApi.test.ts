@@ -107,6 +107,23 @@ test("admin may submit an approval decision to the protected store", async () =>
   assert.equal(forwarded, true);
 });
 
+test("viewer can read the activity history without gaining write access", async () => {
+  let forwardedPath = "";
+  const env = makeEnv() as unknown as { ChiefOfStaffStore: { idFromName: () => string; get: () => { fetch: (request: Request) => Promise<Response> } } };
+  env.ChiefOfStaffStore.get = () => ({ fetch: async (request: Request) => {
+    forwardedPath = new URL(request.url).pathname;
+    return Response.json({ activity: [] });
+  } });
+  const token = await accessToken("viewer@example.org");
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/activity", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    env as unknown as Env
+  );
+  assert.equal(response?.status, 200);
+  assert.deepEqual(await response?.json(), { activity: [] });
+  assert.equal(forwardedPath, "/activity");
+});
+
 test("operator cannot resolve approval decisions", async () => {
   const token = await accessToken("operator@example.org");
   const response = await handleChiefOfStaffApiRequest(
