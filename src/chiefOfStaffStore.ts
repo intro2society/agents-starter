@@ -76,16 +76,17 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
     }
 
     if (parts[0] === "tasks" && parts.length === 1 && request.method === "POST") {
-      const body = await readBody<TaskInput & { createdBy?: string }>(request);
+      const body = await readBody<TaskInput>(request);
+      const createdBy = request.headers.get("X-Organization-Actor") ?? "";
       if (!body || !boundedString(body.title, 3, 160) || !boundedString(body.objective, 10, 1500) ||
         !["research", "verification", "operations", "business", "administration"].includes(body.ownerRole) ||
         (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 2000)) ||
-        !boundedString(body.createdBy, 3, 254)) return json({ error: "Invalid task payload." }, 400);
+        !boundedString(createdBy, 3, 254)) return json({ error: "Invalid task payload." }, 400);
       const id = crypto.randomUUID();
       this.ctx.storage.sql.exec(
         "INSERT INTO chief_tasks (id,title,objective,owner_role,status,approval_required,notes,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
         id, body.title.trim(), body.objective.trim(), body.ownerRole, "planned",
-        body.approvalRequired ? 1 : 0, body.notes ?? "", body.createdBy.toLowerCase(), now, now
+        body.approvalRequired ? 1 : 0, body.notes ?? "", createdBy.toLowerCase(), now, now
       );
       return json({ id, status: "planned", recorded: true, executionStarted: false }, 201);
     }
@@ -115,29 +116,31 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
     }
 
     if (parts[0] === "approvals" && parts.length === 1 && request.method === "POST") {
-      const body = await readBody<ApprovalInput & { createdBy?: string }>(request);
+      const body = await readBody<ApprovalInput>(request);
+      const createdBy = request.headers.get("X-Organization-Actor") ?? "";
       if (!body || !boundedString(body.action, 5, 300) || !boundedString(body.reason, 10, 1500) ||
-        !boundedString(body.impact, 5, 1000) || !boundedString(body.createdBy, 3, 254)) {
+        !boundedString(body.impact, 5, 1000) || !boundedString(createdBy, 3, 254)) {
         return json({ error: "Invalid approval request." }, 400);
       }
       const id = crypto.randomUUID();
       this.ctx.storage.sql.exec(
         "INSERT INTO chief_approval_requests (id,action,reason,impact,status,user_decision,created_by,resolved_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
         id, body.action.trim(), body.reason.trim(), body.impact.trim(), "pending", null,
-        body.createdBy.toLowerCase(), null, now, now
+        createdBy.toLowerCase(), null, now, now
       );
       return json({ id, status: "pending", approved: false, executed: false }, 201);
     }
 
     if (parts[0] === "approvals" && parts.length === 3 && parts[2] === "decision" && request.method === "POST") {
-      const body = await readBody<{ decision?: ApprovalStatus; userConfirmation?: string; resolvedBy?: string }>(request);
+      const body = await readBody<{ decision?: ApprovalStatus; userConfirmation?: string }>(request);
+      const resolvedBy = request.headers.get("X-Organization-Actor") ?? "";
       if (!body || !["approved", "rejected"].includes(body.decision ?? "") ||
-        !boundedString(body.userConfirmation, 10, 1000) || !boundedString(body.resolvedBy, 3, 254)) {
+        !boundedString(body.userConfirmation, 10, 1000) || !boundedString(resolvedBy, 3, 254)) {
         return json({ error: "Invalid approval decision." }, 400);
       }
       const result = this.ctx.storage.sql.exec(
         "UPDATE chief_approval_requests SET status = ?, user_decision = ?, resolved_by = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
-        body.decision!, body.userConfirmation.trim(), body.resolvedBy.toLowerCase(), now, parts[1]
+        body.decision!, body.userConfirmation.trim(), resolvedBy.toLowerCase(), now, parts[1]
       );
       return json({ updated: result.rowsWritten > 0, id: parts[1], status: body.decision, executed: false });
     }
