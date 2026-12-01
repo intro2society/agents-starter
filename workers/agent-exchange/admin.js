@@ -176,10 +176,14 @@ document.getElementById("refresh-reconciliation").addEventListener("click",loadA
 document.getElementById("set-beneficiary").addEventListener("click",async()=>{
   const agentId=beneficiarySelect.value;
   if(!agentId){setStatus("Register and approve an active platform agent before assigning the commission beneficiary.",true);return;}
-  const confirmation=window.prompt("This assigns ALL currently unassigned historical 5% commission accruals to the selected active agent. No money moves. Type exactly ASSIGN 5% COMMISSION to continue.");
-  if(confirmation!=="ASSIGN 5% COMMISSION"){setStatus("Beneficiary assignment cancelled; no accounting records changed.");return;}
-  try{const result=await api("/api/admin/platform-fee/beneficiary",{method:"POST",body:JSON.stringify({agentId,confirmation})});setStatus("Commission beneficiary set to "+result.beneficiaryAgentName+". Historical accruals assigned: "+result.previouslyUnassignedCommissionsAssigned+". No money moved.");await loadAll();}
-  catch(error){setStatus(error.message,true);}
+  try{
+    const preview=await api("/api/admin/platform-fee/beneficiary-preview?agentId="+encodeURIComponent(agentId));
+    const totals=(preview.totalsByCurrency||[]).map(item=>item.currency+" "+item.feeMinor+" minor units ("+item.count+" accruals)").join("; ")||"No unassigned historical accruals";
+    const confirmation=window.prompt("PREVIEW ONLY — no records changed.\nSelected beneficiary: "+preview.beneficiaryAgentName+"\nUnassigned historical accruals to attribute: "+preview.unassignedCommissions+"\nAmounts by currency: "+totals+"\nThis changes accounting attribution only; it does not transfer or pay money. Verify the agent identity. Type exactly ASSIGN 5% COMMISSION to proceed.");
+    if(confirmation!=="ASSIGN 5% COMMISSION"){setStatus("Beneficiary assignment cancelled; preview only, no accounting records changed.");return;}
+    const result=await api("/api/admin/platform-fee/beneficiary",{method:"POST",body:JSON.stringify({agentId,confirmation})});
+    setStatus("Commission beneficiary set to "+result.beneficiaryAgentName+". Historical accruals assigned: "+result.previouslyUnassignedCommissionsAssigned+". No money moved.");await loadAll();
+  }catch(error){setStatus(error.message,true);}
 });
 </script>
 </body>
