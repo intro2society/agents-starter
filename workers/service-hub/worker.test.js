@@ -13,6 +13,7 @@ test("routes only exact approved service endpoints", () => {
   assert.equal(resolveService("/blackboard/api/statements/123/report"), "COMMUNITY_BLACKBOARD");
   assert.equal(resolveService("/blackboard/private"), null);
   assert.equal(resolveService("/api/probate-search"), "AGENT_STARTER");
+  assert.equal(resolveService("/api/probate-directory"), "PROBATE_SCRAPER");
   assert.equal(resolveService("/api/probate-search/"), null);
   assert.equal(resolveService("/"), null);
   assert.equal(resolveService("/probate-elsewhere"), null);
@@ -282,4 +283,35 @@ test("downstream 403, 429, and 503 responses preserve status, body, and headers"
     assert.equal(response.headers.get("Retry-After"), "60");
     assert.equal(await response.text(), body);
   }
+});
+
+test("probate directory is a GET-only same-origin proxy to the scraper state list", async () => {
+  const worker = (await import("./worker.js")).default;
+  let received;
+  const env = {
+    PROBATE_SCRAPER: {
+      fetch: async (request) => {
+        received = request;
+        return Response.json([{ state: "Virginia", code: "VA", officialCourt: "https://www.vacourts.gov/" }]);
+      }
+    }
+  };
+  const response = await worker.fetch(
+    new Request("https://theintro2society.org/api/probate-directory"),
+    env
+  );
+  assert.equal(response.status, 200);
+  assert.equal(new URL(received.url).pathname, "/api/states");
+  assert.equal(response.headers.get("X-Intro2Society-Gateway"), "service-hub");
+  assert.equal((await response.json())[0].code, "VA");
+});
+
+test("probate directory proxy rejects non-GET requests", async () => {
+  const worker = (await import("./worker.js")).default;
+  const response = await worker.fetch(
+    new Request("https://theintro2society.org/api/probate-directory", { method: "POST" }),
+    {}
+  );
+  assert.equal(response.status, 405);
+  assert.equal(response.headers.get("Allow"), "GET");
 });
