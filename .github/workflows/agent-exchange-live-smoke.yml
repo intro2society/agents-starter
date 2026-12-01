@@ -67,6 +67,7 @@ jobs:
 
             const agents = await (await get("/api/agents")).json();
             assert.ok(Array.isArray(agents.agents));
+            console.log(`Active Agent Exchange agents: ${agents.agents.map((agent) => agent.name).join(", ") || "(none)"}`);
             const listings = await (await get("/api/listings")).json();
             assert.ok(Array.isArray(listings.listings));
 
