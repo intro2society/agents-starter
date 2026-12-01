@@ -47,3 +47,12 @@ test("admin console displays the beneficiary assignment audit history", () => {
   assert.match(html, /Beneficiary assignment audit/);
   assert.match(html, /does not represent a payment/);
 });
+
+test("admin console binds the beneficiary audit response before rendering it", () => {
+  const html = createAdminPage();
+  assert.match(
+    html,
+    /const \\[agents,approvals,fee,active,commissions,reconciliation,audit\\]=await Promise\\.all\\(\\[/
+  );
+  assert.match(html, /api\\("\\/api\\/admin\\/platform-fee\\/audit\\?limit=20&offset=0"\\)/);
+});
