@@ -138,7 +138,7 @@ export async function handleChiefOfStaffApiRequest(request: Request, env: Env): 
   if (request.method === "GET" && parts.length === 1 && parts[0] === "services") {
     if (!environment.INTRO2SOCIETY_HUB) return jsonError("Service hub binding is not configured.", 503);
     try {
-      const health = await environment.INTRO2SOCIETY_HUB.fetch("https://internal.invalid/__hub/check");
+      const health = await environment.INTRO2SOCIETY_HUB.fetch(new Request("https://internal.invalid/__hub/check", { signal: AbortSignal.timeout(5_000) }));
       const contentType = health.headers.get("content-type") ?? "";
       if (!contentType.includes("application/json")) return jsonError("Service hub returned an invalid health response.", 502);
       const payload = await health.json() as { ok?: unknown; services?: unknown };
