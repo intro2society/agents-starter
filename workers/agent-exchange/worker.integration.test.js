@@ -29,6 +29,9 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
     "--config",
     "wrangler.exchange.jsonc",
     "--local",
+    // The repository-pinned workerd build supports dates through 2026-11-17; production remains on 2026-11-30.
+    "--compatibility-date",
+    "2026-11-17",
     "--ip",
     "127.0.0.1",
     "--port",
