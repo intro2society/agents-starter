@@ -38,6 +38,7 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
         approval_required INTEGER NOT NULL DEFAULT 0,
         notes TEXT NOT NULL DEFAULT '',
         created_by TEXT NOT NULL,
+        updated_by TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )
@@ -84,23 +85,25 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
         !boundedString(createdBy, 3, 254)) return json({ error: "Invalid task payload." }, 400);
       const id = crypto.randomUUID();
       this.ctx.storage.sql.exec(
-        "INSERT INTO chief_tasks (id,title,objective,owner_role,status,approval_required,notes,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO chief_tasks (id,title,objective,owner_role,status,approval_required,notes,created_by,updated_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         id, body.title.trim(), body.objective.trim(), body.ownerRole, "planned",
-        body.approvalRequired ? 1 : 0, body.notes ?? "", createdBy.toLowerCase(), now, now
+        body.approvalRequired ? 1 : 0, body.notes ?? "", createdBy.toLowerCase(), createdBy.toLowerCase(), now, now
       );
       return json({ id, status: "planned", recorded: true, executionStarted: false }, 201);
     }
 
     if (parts[0] === "tasks" && parts.length === 2 && request.method === "PATCH") {
       const body = await readBody<{ status?: TaskStatus; notes?: string }>(request);
+      const updatedBy = request.headers.get("X-Organization-Actor") ?? "";
       const allowed: TaskStatus[] = ["planned", "in_progress", "blocked", "completed", "cancelled"];
       if (!body || !body.status || !allowed.includes(body.status) ||
-        (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 2000))) {
+        (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 2000)) ||
+        !boundedString(updatedBy, 3, 254)) {
         return json({ error: "Invalid task update." }, 400);
       }
       const result = this.ctx.storage.sql.exec(
-        "UPDATE chief_tasks SET status = ?, notes = COALESCE(?, notes), updated_at = ? WHERE id = ?",
-        body.status, body.notes ?? null, now, parts[1]
+        "UPDATE chief_tasks SET status = ?, notes = COALESCE(?, notes), updated_by = ?, updated_at = ? WHERE id = ?",
+        body.status, body.notes ?? null, updatedBy.toLowerCase(), now, parts[1]
       );
       return json({ updated: result.rowsWritten > 0, id: parts[1], status: body.status });
     }
