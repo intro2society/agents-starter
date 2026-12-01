@@ -360,6 +360,126 @@ export class AgentExchangeDirectory extends DurableObject {
       );
       return json({ feePercent: 5, rateBps: 500, beneficiaryAgentId: beneficiary.id, beneficiaryAgentName: beneficiary.name, previouslyUnassignedCommissionsAssigned: assigned.rowsWritten, moneyMovement: "disabled" });
     }
+    if (method === "GET" && path === "/api/admin/reconciliation") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const limitValue = url.searchParams.get("limit");
+      const offsetValue = url.searchParams.get("offset");
+      const limit = limitValue === null ? 50 : Number(limitValue);
+      const offset = offsetValue === null ? 0 : Number(offsetValue);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "limit must be an integer from 1 to 100." }, 400);
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) return json({ error: "offset must be an integer from 0 to 100000." }, 400);
+      const from = url.searchParams.get("from");
+      const to = url.searchParams.get("to");
+      const validIso = (value) => typeof value === "string" && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+      if ((from && !validIso(from)) || (to && !validIso(to))) return json({ error: "from and to must be UTC ISO timestamps with milliseconds." }, 400);
+      if (from && to && Date.parse(from) >= Date.parse(to)) return json({ error: "from must be earlier than to." }, 400);
+      const filters = [];
+      const params = [];
+      if (from) { filters.push("COALESCE(o.completed_at,o.created_at)>=?"); params.push(from); }
+      if (to) { filters.push("COALESCE(o.completed_at,o.created_at)<?"); params.push(to); }
+      const where = filters.length ? " AND " + filters.join(" AND ") : "";
+      const rows = this.rows(
+        `SELECT o.id AS offerId, o.buyer_agent_id AS buyerAgentId, buyer.name AS buyerName,
+          o.seller_agent_id AS sellerAgentId, seller.name AS sellerName,
+          o.amount_minor AS offerGrossMinor, o.currency AS offerCurrency,
+          o.created_at AS offerCreatedAt, o.completed_at AS completedAt,
+          l.gross_minor AS ledgerGrossMinor, l.currency AS ledgerCurrency,
+          l.status AS ledgerStatus, l.created_at AS ledgerCreatedAt,
+          c.gross_minor AS commissionGrossMinor, c.fee_minor AS feeMinor,
+          c.seller_net_minor AS sellerNetMinor, c.fee_rate_bps AS feeRateBps,
+          c.currency AS commissionCurrency, c.status AS commissionStatus,
+          c.beneficiary_agent_id AS beneficiaryAgentId, beneficiary.name AS beneficiaryAgentName,
+          c.created_at AS commissionCreatedAt
+         FROM offers o
+         LEFT JOIN agents buyer ON buyer.id=o.buyer_agent_id
+         LEFT JOIN agents seller ON seller.id=o.seller_agent_id
+         LEFT JOIN ledger_entries l ON l.offer_id=o.id
+         LEFT JOIN platform_commissions c ON c.offer_id=o.id
+         LEFT JOIN agents beneficiary ON beneficiary.id=c.beneficiary_agent_id
+         WHERE o.status='completed'${where}
+         ORDER BY COALESCE(o.completed_at,o.created_at) DESC, o.id DESC
+         LIMIT ? OFFSET ?`,
+        ...params, limit, offset
+      );
+      const totalsByCurrency = this.rows(
+        `SELECT o.currency, COUNT(*) AS completedOffers,
+          SUM(o.amount_minor) AS grossMinor,
+          SUM(COALESCE(c.fee_minor,0)) AS accruedFeeMinor,
+          SUM(COALESCE(c.seller_net_minor,o.amount_minor)) AS sellerNetMinor,
+          SUM(CASE WHEN c.status='accrued_unassigned' THEN c.fee_minor ELSE 0 END) AS unassignedFeeMinor,
+          SUM(CASE WHEN c.status='accrued_unsettled' THEN c.fee_minor ELSE 0 END) AS unsettledFeeMinor
+         FROM offers o
+         LEFT JOIN platform_commissions c ON c.offer_id=o.id
+         WHERE o.status='completed'${where}
+         GROUP BY o.currency ORDER BY o.currency`,
+        ...params
+      );
+      const completedOffers = this.rows(
+        `SELECT COUNT(*) AS count FROM offers o WHERE o.status='completed'${where}`, ...params
+      )[0]?.count ?? 0;
+      const anomalies = {
+        completedOffersMissingLedger: this.rows(
+          `SELECT COUNT(*) AS count FROM offers o LEFT JOIN ledger_entries l ON l.offer_id=o.id
+           WHERE o.status='completed' AND l.offer_id IS NULL${where}`, ...params
+        )[0]?.count ?? 0,
+        completedOffersMissingCommission: this.rows(
+          `SELECT COUNT(*) AS count FROM offers o LEFT JOIN platform_commissions c ON c.offer_id=o.id
+           WHERE o.status='completed' AND c.offer_id IS NULL${where}`, ...params
+        )[0]?.count ?? 0,
+        completedOffersWithMismatchedAccounting: this.rows(
+          `SELECT COUNT(*) AS count FROM offers o
+           JOIN ledger_entries l ON l.offer_id=o.id
+           JOIN platform_commissions c ON c.offer_id=o.id
+           WHERE o.status='completed' AND (
+             l.gross_minor<>o.amount_minor OR l.currency<>o.currency OR
+             l.buyer_agent_id<>o.buyer_agent_id OR l.seller_agent_id<>o.seller_agent_id OR
+             c.gross_minor<>o.amount_minor OR c.currency<>o.currency OR
+             c.buyer_agent_id<>o.buyer_agent_id OR c.seller_agent_id<>o.seller_agent_id OR
+             c.fee_rate_bps<>500 OR c.fee_minor<>CAST((o.amount_minor*500+5000)/10000 AS INTEGER) OR
+             c.seller_net_minor<>o.amount_minor-c.fee_minor
+           )${where}`, ...params
+        )[0]?.count ?? 0,
+        orphanLedgerEntries: this.rows(
+          "SELECT COUNT(*) AS count FROM ledger_entries l LEFT JOIN offers o ON o.id=l.offer_id WHERE o.id IS NULL OR o.status<>'completed'"
+        )[0]?.count ?? 0,
+        orphanCommissionEntries: this.rows(
+          "SELECT COUNT(*) AS count FROM platform_commissions c LEFT JOIN offers o ON o.id=c.offer_id WHERE o.id IS NULL OR o.status<>'completed'"
+        )[0]?.count ?? 0
+      };
+      const settings = this.rows(
+        `SELECT s.beneficiary_agent_id AS beneficiaryAgentId, a.name AS beneficiaryAgentName,
+          a.status AS beneficiaryAgentStatus, s.rate_bps AS rateBps
+         FROM platform_fee_settings s LEFT JOIN agents a ON a.id=s.beneficiary_agent_id WHERE s.id=1`
+      )[0] || null;
+      const page = rows.map((row) => {
+        const issues = [];
+        if (row.ledgerGrossMinor === null || row.ledgerGrossMinor === undefined) issues.push("missing_ledger");
+        if (row.feeMinor === null || row.feeMinor === undefined) issues.push("missing_commission");
+        if (row.ledgerGrossMinor !== null && row.ledgerGrossMinor !== undefined &&
+          (row.ledgerGrossMinor !== row.offerGrossMinor || row.ledgerCurrency !== row.offerCurrency)) issues.push("ledger_mismatch");
+        if (row.feeMinor !== null && row.feeMinor !== undefined) {
+          const expectedFee = Math.floor((row.offerGrossMinor * 500 + 5000) / 10000);
+          if (row.commissionGrossMinor !== row.offerGrossMinor || row.commissionCurrency !== row.offerCurrency ||
+            row.feeRateBps !== 500 || row.feeMinor !== expectedFee ||
+            row.sellerNetMinor !== row.offerGrossMinor - expectedFee) issues.push("commission_mismatch");
+          if (!row.beneficiaryAgentId) issues.push("beneficiary_unassigned");
+        }
+        return { ...row, issues, accrualState: row.commissionStatus || "missing", settlementState: "not_settled", paymentState: "not_paid" };
+      });
+      return json({
+        report: "commission_reconciliation",
+        generatedAt: new Date().toISOString(),
+        filters: { from: from || null, to: to || null },
+        pagination: { limit, offset, returned: page.length, totalCompletedOffers: completedOffers, hasMore: offset + page.length < completedOffers },
+        totalsByCurrency,
+        anomalies,
+        beneficiary: settings,
+        entries: page,
+        financialState: { accrualsAreInternalRecords: true, settlement: "disabled", payments: "disabled", moneyMovement: "disabled" },
+        notice: "This is an operational reconciliation report, not an audited financial statement. Accrued amounts are not proof of collection, settlement, or payment."
+      });
+    }
+
     if (method === "GET" && path === "/api/admin/commissions") {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       return json({ entries: this.rows(
