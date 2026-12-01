@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 type TaskStatus = "planned" | "in_progress" | "blocked" | "completed" | "cancelled";
 type Task = {
@@ -89,7 +89,7 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  async function createTask(event: React.FormEvent<HTMLFormElement>) {
+  async function createTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
     setError("");
