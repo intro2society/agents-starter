@@ -119,7 +119,7 @@ test("A2A task retrieval reflects the shared offer lifecycle and is buyer-scoped
   offer.delivered_at = new Date().toISOString();
 
   const get = await handleA2A(makeRequest("tasks/get", { id: created.id }), dependencies(store));
-  const task = (await get.json()).result.task;
+  const task = (await get.json()).result;
   assert.equal(task.id, created.id);
   assert.equal(task.status.state, "TASK_STATE_WORKING");
   assert.equal(task.status.message.parts[0].text, "The provider marked the work as delivered. The buyer must confirm completion.");
@@ -135,7 +135,7 @@ test("A2A task cancellation withdraws a pending offer and its pending approval",
   const create = await handleA2A(makeOfferRequest(), dependencies(store));
   const taskId = (await create.json()).result.task.id;
   const cancel = await handleA2A(makeRequest("tasks/cancel", { id: taskId }), dependencies(store));
-  const task = (await cancel.json()).result.task;
+  const task = (await cancel.json()).result;
   assert.equal(task.status.state, "TASK_STATE_CANCELED");
   assert.equal(store.offers.get(taskId).status, "cancelled");
 });
@@ -148,7 +148,7 @@ test("A2A task cancellation also withdraws a seller-accepted offer awaiting admi
   store.approvals.set("approval-1", { id: "approval-1", kind: "offer_start", resource_id: taskId, status: "pending" });
 
   const cancel = await handleA2A(makeRequest("tasks/cancel", { id: taskId }), dependencies(store));
-  assert.equal((await cancel.json()).result.task.status.state, "TASK_STATE_CANCELED");
+  assert.equal((await cancel.json()).result.status.state, "TASK_STATE_CANCELED");
   assert.equal(store.approvals.get("approval-1").status, "cancelled");
 });
 
