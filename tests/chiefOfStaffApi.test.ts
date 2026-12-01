@@ -98,12 +98,14 @@ test("verified session endpoint returns the server-derived role", async () => {
 
 test("viewer can read service health without receiving write access", async () => {
   let checkedUrl = "";
+  let checkedSignal: AbortSignal | null = null;
   const env = makeEnv() as unknown as {
     INTRO2SOCIETY_HUB: { fetch: (input: RequestInfo | URL) => Promise<Response> };
   };
   env.INTRO2SOCIETY_HUB = {
     fetch: async (input) => {
-      checkedUrl = String(input);
+      checkedUrl = input instanceof Request ? input.url : String(input);
+      checkedSignal = input instanceof Request ? input.signal : null;
       return Response.json({
         ok: false,
         services: {
@@ -126,6 +128,7 @@ test("viewer can read service health without receiving write access", async () =
   assert.equal(payload.services.probatePortal.status, 503);
   assert.ok(Number.isFinite(Date.parse(payload.checkedAt)));
   assert.equal(checkedUrl, "https://internal.invalid/__hub/check");
+  assert.ok(checkedSignal instanceof AbortSignal, "health probe must carry a cancellation deadline");
 });
 
 test("service health endpoint fails closed when the hub binding is missing", async () => {
