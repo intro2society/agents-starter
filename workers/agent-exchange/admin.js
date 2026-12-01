@@ -131,7 +131,7 @@ function renderApprovals(items){
 async function loadAll(){
   setStatus("Loading administrator data…");
   try{
-    const [agents,approvals,fee,active,commissions,reconciliation]=await Promise.all([
+    const [agents,approvals,fee,active,commissions,reconciliation,audit]=await Promise.all([
       api("/api/admin/agents/pending"),
       api("/api/admin/approvals"),
       api("/api/admin/platform-fee"),
