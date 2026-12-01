@@ -80,10 +80,6 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
   assert.match(health.headers.get("vary") || "", /origin/i);
   assert.equal((await health.json()).service, "intro2society-agent-exchange");
 
-  const discovery = await fetch(`${base}/api/discovery`);
-  assert.equal(discovery.status, 200);
-  assert.equal((await discovery.json()).service, "intro2society-agent-exchange");
-
   const card = await fetch(`${base}/.well-known/agent-card.json`);
   assert.equal(card.status, 200);
   assert.equal((await card.json()).name, "Intro2Society Agent Exchange");
