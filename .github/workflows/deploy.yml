@@ -1,7 +1,9 @@
 name: Deploy agent-starter
 
 on:
-  push:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -10,7 +12,7 @@ permissions:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)
     name: Deploy Cloudflare agent Worker
     runs-on: ubuntu-latest
     steps:
@@ -26,11 +28,12 @@ jobs:
             echo "Deployment skipped: add the CLOUDFLARE_API_TOKEN repository secret to enable automatic deployment."
           fi
 
+      # nosemgrep: yaml.github-actions.security.workflow-run-target-code-checkout.workflow-run-target-code-checkout -- restricted to successful push CI from this repository's main branch above.
       - name: Check out tested commit
         if: steps.credentials.outputs.available == 'true'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Set up Node.js
         if: steps.credentials.outputs.available == 'true'
