@@ -75,6 +75,33 @@ async function authenticate(request: Request, env: AccessEnvironment): Promise<{
     return null;
   }
 }
+async function readBoundedBody(request: Request, limit: number): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
 function jsonError(message: string, status: number): Response {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
 }
@@ -84,8 +111,15 @@ export async function handleChiefOfStaffApiRequest(request: Request, env: Env): 
   if (url.pathname !== "/api/chief-of-staff" && !url.pathname.startsWith("/api/chief-of-staff/")) return null;
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { Allow: "GET, POST, PATCH, OPTIONS" } });
   if (!["GET", "POST", "PATCH"].includes(request.method)) return jsonError("Method not allowed.", 405);
-  const contentLength = Number(request.headers.get("Content-Length") ?? "0");
-  if (Number.isFinite(contentLength) && contentLength > 16_384) return jsonError("Request body too large.", 413);
+  const contentLengthHeader = request.headers.get("Content-Length");
+  if (contentLengthHeader !== null) {
+    const contentLength = Number(contentLengthHeader);
+    if (!Number.isSafeInteger(contentLength) || contentLength < 0) return jsonError("Invalid Content-Length.", 400);
+    if (contentLength > 16_384) return jsonError("Request body too large.", 413);
+  }
+  if (request.method !== "GET" && !request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) {
+    return jsonError("Content-Type must be application/json.", 415);
+  }
   const environment = env as AccessEnvironment;
   if (!environment.ChiefOfStaffStore) return jsonError("Chief of Staff storage is not configured.", 503);
   if (!environment.CHIEF_OF_STAFF_ACCESS_AUD || !environment.CHIEF_OF_STAFF_ADMIN_EMAILS) {
@@ -100,7 +134,8 @@ export async function handleChiefOfStaffApiRequest(request: Request, env: Env): 
   const path = "/" + parts.join("/");
   const target = new URL("https://chief-of-staff.internal" + path);
   target.search = url.search;
-  const body = request.method === "GET" ? undefined : await request.text();
+  const body = request.method === "GET" ? undefined : await readBoundedBody(request, 16_384);
+  if (request.method !== "GET" && body === null) return jsonError("Request body too large.", 413);
   const stub = environment.ChiefOfStaffStore.get(environment.ChiefOfStaffStore.idFromName("intro2society-organization"));
   const headers = new Headers({ "X-Organization-Actor": identity.email });
   if (body !== undefined) headers.set("Content-Type", "application/json");
