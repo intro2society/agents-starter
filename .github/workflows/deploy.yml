@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
     name: Deploy Cloudflare agent Worker
     runs-on: ubuntu-latest
     steps:
@@ -47,7 +47,7 @@ jobs:
 
       - name: Deploy to Cloudflare Workers
         if: steps.credentials.outputs.available == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@da0e0dfe58b7a431659754fdf3f186c529afbe65 # v3.14.1
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: "6d121e7041ead643e98f3562a9866c0a"
@@ -55,7 +55,7 @@ jobs:
 
       - name: Deploy Agent Exchange Worker
         if: steps.credentials.outputs.available == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@da0e0dfe58b7a431659754fdf3f186c529afbe65 # v3.14.1
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: "6d121e7041ead643e98f3562a9866c0a"
@@ -82,7 +82,7 @@ jobs:
 
       - name: Deploy internal service hub
         if: steps.credentials.outputs.available == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@da0e0dfe58b7a431659754fdf3f186c529afbe65 # v3.14.1
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: "6d121e7041ead643e98f3562a9866c0a"
@@ -90,7 +90,7 @@ jobs:
 
       - name: Deploy nationwide probate research Worker
         if: steps.credentials.outputs.available == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@da0e0dfe58b7a431659754fdf3f186c529afbe65 # v3.14.1
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: "6d121e7041ead643e98f3562a9866c0a"
