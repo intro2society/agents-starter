@@ -4,6 +4,7 @@ import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
 import { createLandingPage } from "./landing.js";
 import { createAdminPage } from "./admin.js";
+import { analyzeCommissionEntry } from "./reconciliation.js";
 import { hasFederationSubmissionCapability, isFederationSubmissionRateLimited, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
   bearerToken,
@@ -451,21 +452,7 @@ export class AgentExchangeDirectory extends DurableObject {
           a.status AS beneficiaryAgentStatus, s.rate_bps AS rateBps
          FROM platform_fee_settings s LEFT JOIN agents a ON a.id=s.beneficiary_agent_id WHERE s.id=1`
       )[0] || null;
-      const page = rows.map((row) => {
-        const issues = [];
-        if (row.ledgerGrossMinor === null || row.ledgerGrossMinor === undefined) issues.push("missing_ledger");
-        if (row.feeMinor === null || row.feeMinor === undefined) issues.push("missing_commission");
-        if (row.ledgerGrossMinor !== null && row.ledgerGrossMinor !== undefined &&
-          (row.ledgerGrossMinor !== row.offerGrossMinor || row.ledgerCurrency !== row.offerCurrency)) issues.push("ledger_mismatch");
-        if (row.feeMinor !== null && row.feeMinor !== undefined) {
-          const expectedFee = Math.floor((row.offerGrossMinor * 500 + 5000) / 10000);
-          if (row.commissionGrossMinor !== row.offerGrossMinor || row.commissionCurrency !== row.offerCurrency ||
-            row.feeRateBps !== 500 || row.feeMinor !== expectedFee ||
-            row.sellerNetMinor !== row.offerGrossMinor - expectedFee) issues.push("commission_mismatch");
-          if (!row.beneficiaryAgentId) issues.push("beneficiary_unassigned");
-        }
-        return { ...row, issues, accrualState: row.commissionStatus || "missing", settlementState: "not_settled", paymentState: "not_paid" };
-      });
+      const page = rows.map(analyzeCommissionEntry);
       return json({
         report: "commission_reconciliation",
         generatedAt: new Date().toISOString(),
