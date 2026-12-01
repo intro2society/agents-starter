@@ -64,6 +64,9 @@ jobs:
       - name: Test Agent Exchange validation
         run: node --test workers/agent-exchange/domain.test.js
 
+      - name: Test Agent Exchange commission reconciliation
+        run: node --test workers/agent-exchange/reconciliation.test.js
+
       - name: Test Agent Exchange public discovery manifest
         run: node --test workers/agent-exchange/discovery.test.js
 

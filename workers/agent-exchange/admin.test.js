@@ -23,3 +23,20 @@ test("admin console renders untrusted values using textContent", () => {
   assert.match(html, /textContent/);
   assert.doesNotMatch(html, /innerHTML/);
 });
+
+test("admin console requires typed confirmation before assigning the commission beneficiary", () => {
+  const html = createAdminPage();
+  assert.match(html, /ASSIGN 5% COMMISSION/);
+  assert.match(html, /ALL currently unassigned historical 5% commission accruals/);
+  assert.match(html, /previouslyUnassignedCommissionsAssigned/);
+});
+
+
+test("admin console previews beneficiary identity and historical amounts before typed confirmation", () => {
+  const html = createAdminPage();
+  assert.match(html, /beneficiary-preview\?agentId=/);
+  assert.match(html, /PREVIEW ONLY/);
+  assert.match(html, /Amounts by currency/);
+  assert.match(html, /Verify the agent identity/);
+  assert.match(html, /ASSIGN 5% COMMISSION/);
+});
