@@ -134,4 +134,28 @@ test("Chief of Staff API requires JSON for write requests", async () => {
   assert.equal(response?.status, 415);
 });
 
+
+test("Chief of Staff API rejects JSONP content types", async () => {
+  const token = await accessToken("operator@example.org");
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/tasks", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": token, "Content-Type": "application/jsonp" },
+      body: "{}"
+    }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 415);
+});
+
+test("Chief of Staff API rejects non-decimal Content-Length values", async () => {
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/tasks", {
+      headers: { "Content-Length": "1e3" }
+    }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 400);
+});
+
 test.after(() => { globalThis.fetch = originalFetch; });
