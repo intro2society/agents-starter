@@ -234,9 +234,11 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
                         </select>
                       </div>
                       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[10px] uppercase tracking-[.12em] text-white/35">
-                        <span>Owner: {task.owner_role}</span>
-                        <span>{task.approval_required ? "Approval required" : "No approval flag"}</span>
-                        <span>{new Date(task.updated_at).toLocaleString()}</span>
+                        <span>Owner role: {task.owner_role}</span>
+                        <span>{task.approval_required ? "Approval required before execution" : "No approval flag"}</span>
+                        <span>Created by: {task.created_by}</span>
+                        <span>Last updated by: {task.updated_by}</span>
+                        <span>Updated: {new Date(task.updated_at).toLocaleString()}</span>
                       </div>
                       {task.notes && <p className="mt-2 text-xs text-white/50">{task.notes}</p>}
                     </article>
