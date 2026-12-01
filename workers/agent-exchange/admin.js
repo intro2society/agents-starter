@@ -150,7 +150,7 @@ async function loadAll(){
     const reconciliationFailed=Boolean(reconciliation.error);
     const anomalyValues=Object.entries(reconciliation.anomalies||{}).map(([key,value])=>key+": "+value).join(" · ");
     const currencyTotals=(reconciliation.totalsByCurrency||[]).map(item=>item.currency+": gross "+item.grossMinor+" · fee "+item.accruedFeeMinor+" · seller net "+item.sellerNetMinor).join("\n");
-    reconciliationSummary.textContent="Completed offers: "+(reconciliation.pagination?.totalCompletedOffers??0)+"\n"+(currencyTotals||"No completed transactions.")+"\nIntegrity checks: "+anomalyValues+"\nBeneficiary: "+(reconciliation.beneficiary?.beneficiaryAgentName||"Not assigned")+"\nSettlement: disabled · Payments: disabled";
+    reconciliationSummary.textContent=reconciliationFailed?"Reconciliation report unavailable: "+reconciliation.error:"Completed offers: "+(reconciliation.pagination?.totalCompletedOffers??0)+"\n"+(currencyTotals||"No completed transactions.")+"\nIntegrity checks: "+anomalyValues+"\nBeneficiary: "+(reconciliation.beneficiary?.beneficiaryAgentName||"Not assigned")+"\nSettlement: disabled · Payments: disabled";
     reconciliationEntries.replaceChildren();
     for(const item of (reconciliation.entries||[]).slice(0,50)){
       const line=el("p",item.offerId+" · "+item.offerCurrency+" "+item.offerGrossMinor+" · fee "+(item.feeMinor??"missing")+" · "+(item.issues.length?item.issues.join(", "):"OK")+" · "+item.paymentState);
