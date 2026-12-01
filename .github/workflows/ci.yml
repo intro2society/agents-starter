@@ -32,7 +32,7 @@ jobs:
           cache: npm
 
       - name: Upgrade npm for release-age policy support
-        run: npm install --global npm@11.10.0 --ignore-scripts
+        run: npm install --global npm@11.17.0 --ignore-scripts
 
       - name: Confirm npm release-age policy support
         run: |
@@ -133,7 +133,7 @@ jobs:
           cache: npm
 
       - name: Upgrade npm for release-age policy support
-        run: npm install --global npm@11.10.0 --ignore-scripts
+        run: npm install --global npm@11.17.0 --ignore-scripts
 
       - name: Update dependencies and lockfile
         run: |
