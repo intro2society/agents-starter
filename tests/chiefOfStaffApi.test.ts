@@ -65,7 +65,12 @@ test("Chief of Staff API rejects requests without a signed Access assertion", as
 test("viewer can read shared tasks", async () => {
   const token = await accessToken("viewer@example.org");
   const response = await handleChiefOfStaffApiRequest(
-    new Request("https://example.org/api/chief-of-staff/tasks", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    new Request("https://example.org/api/chief-of-staff/tasks", {
+      headers: {
+        "Cf-Access-Jwt-Assertion": token,
+        "X-Organization-Actor": "attacker@example.org"
+      }
+    }),
     makeEnv()
   );
   assert.equal(response?.status, 200);
