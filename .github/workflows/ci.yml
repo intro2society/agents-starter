@@ -101,6 +101,9 @@ jobs:
       - name: Validate Agent Exchange Wrangler configuration
         run: npx wrangler deploy --dry-run --config wrangler.exchange.jsonc
 
+      - name: Run local Agent Exchange HTTP integration smoke test
+        run: node --test workers/agent-exchange/worker.integration.test.js
+
       - name: Test internal service hub routing
         run: node --test workers/service-hub/worker.test.js
 
