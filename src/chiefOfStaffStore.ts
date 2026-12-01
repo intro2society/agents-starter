@@ -139,7 +139,7 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
       const body = await readBody<{ decision?: ApprovalStatus; userConfirmation?: string }>(request);
       const resolvedBy = request.headers.get("X-Organization-Actor") ?? "";
       if (!body || !boundedString(parts[1], 1, 80) || !["approved", "rejected"].includes(body.decision ?? "") ||
-        !boundedString(body.userConfirmation, 10, 1000) || !boundedString(resolvedBy, 3, 254)) {
+        body.userConfirmation !== "I CONFIRM THIS DECISION" || !boundedString(resolvedBy, 3, 254)) {
         return json({ error: "Invalid approval decision." }, 400);
       }
       const result = this.ctx.storage.sql.exec(
