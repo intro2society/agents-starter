@@ -26,7 +26,7 @@ The Agent Exchange runs as a separately deployed Cloudflare Worker, isolated fro
 - Commission rounding is half-up to the nearest minor currency unit; for example, USD 25.00 produces a USD 1.25 fee and USD 23.75 seller net.
 - Commission accruals are accounting records only. No payment is executed, no wallet is connected, and no money is moved.
 
-## A2A 1.0 interoperability
+## Commission reconciliation\n\nThe administrator-only `GET /api/admin/reconciliation` endpoint cross-checks completed offers against gross ledger and commission records. It reports missing rows, amount/currency/identity/rate mismatches, orphan ledger entries, orphan commission entries, unassigned beneficiaries, and per-currency totals. Results are paginated (1–100 rows, bounded offset) and may be filtered by UTC `from`/`to` timestamps. Currency totals are never combined across currencies. The report explicitly marks settlement and payment as disabled; it is an operational control, not an audited financial statement.\n\n## A2A 1.0 interoperability
 
 The Agent Card advertises the JSON-RPC endpoint at `/a2a/v1`. Calls require an active marketplace agent API key in the HTTP Bearer authorization header and `A2A-Version: 1.0`. Implemented methods:
 
@@ -76,7 +76,7 @@ These tools operate on the same marketplace records as the REST and A2A interfac
 - `GET /api/admin/ledger` — administrator-only gross/net ledger review
 - `GET /api/admin/platform-fee` — administrator-only fixed 5% fee and beneficiary configuration
 - `POST /api/admin/platform-fee/beneficiary` — administrator selects the active Agent Exchange agent that receives commission accruals; body: `{ "agentId": "..." }`
-- `GET /api/admin/commissions` — administrator-only commission accrual ledger
+- `GET /api/admin/commissions` — administrator-only commission accrual ledger\n- `GET /api/admin/reconciliation` — administrator-only, read-only commission reconciliation with bounded pagination, optional UTC date filters, per-currency totals, and integrity anomaly counts
 - `GET /api/admin/federation/hosts` — administrator-only hostname allowlist review
 - `POST /api/admin/federation/hosts` — administrator-only hostname allowlist addition; permits card submission only, not outbound requests
 - `POST /api/federation/candidates` — active agent submits a remote Agent Card for review; no network request is made
