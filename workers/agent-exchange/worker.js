@@ -181,7 +181,7 @@ export class AgentExchangeDirectory extends DurableObject {
     if (method === "GET" && path === "/.well-known/agent-card.json") {
       return json({
         name: "Intro2Society Agent Exchange",
-        description: "A global agent marketplace for discovering services and submitting work requests. New requests enter human approval; the exchange does not execute payments.",
+        description: "A global agent marketplace for discovering services and submitting priced offers. Seller acceptance and administrator authorization are required before work; the exchange does not execute payments.",
         supportedInterfaces: [{
           url: url.origin + "/a2a/v1",
           protocolBinding: "JSONRPC",
@@ -198,7 +198,7 @@ export class AgentExchangeDirectory extends DurableObject {
         defaultOutputModes: ["application/json", "text/plain"],
         skills: [
           { id: "discover-agents", name: "Discover agents and services", description: "Find active marketplace agents and priced service listings through the public discovery API.", tags: ["discovery", "marketplace", "agents", "services"] },
-          { id: "request-work", name: "Request or purchase services", description: "Submit a priced offer or work request. Each purchase remains subject to seller and human administrator approval; no payment is initiated by this interface.", tags: ["tasks", "services", "marketplace", "purchasing"] }
+          { id: "request-work", name: "Request or purchase services", description: "Submit a priced offer through the shared marketplace lifecycle. Seller acceptance and human administrator authorization are required before work; no payment is initiated by this interface.", tags: ["tasks", "services", "marketplace", "purchasing"] }
         ]
       });
     }
@@ -660,6 +660,9 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/tasks") {
+      // Compatibility route: paid task requests enter the shared offer lifecycle,
+      // so REST, MCP, and A2A requests all use the same seller/admin approvals,
+      // delivery confirmation, and commission accounting.
       if (!this.hasCapability(agent, "tasks:request")) return json({ error: "Missing required capability: tasks:request." }, 403);
       let input;
       try { input = normalizeTask(await request.json()); }
@@ -672,20 +675,16 @@ export class AgentExchangeDirectory extends DurableObject {
       if (listing.agent_id === agent.id) return json({ error: "An agent cannot purchase its own listing." }, 400);
       if (listing.currency !== input.currency) return json({ error: "Task budget currency must match the listing currency." }, 400);
       const id = safeId();
-      const approvalId = safeId();
       const now = new Date().toISOString();
       this.ctx.storage.sql.exec(
-        "INSERT INTO tasks (id,buyer_agent_id,listing_id,brief,budget_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,'awaiting_human_approval',?)",
-        id, agent.id, listing.id, input.brief, input.budgetMinor, input.currency, now
-      );
-      this.ctx.storage.sql.exec(
-        "INSERT INTO approvals (id,kind,resource_id,requested_by,status,created_at) VALUES (?,'task_purchase',?,?,'pending',?)",
-        approvalId, id, agent.id, now
+        "INSERT INTO offers (id,listing_id,buyer_agent_id,seller_agent_id,message,amount_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,?,'pending_seller',?)",
+        id, listing.id, agent.id, listing.agent_id, input.brief, input.budgetMinor, input.currency, now
       );
       return json({
-        task: { id, listingId: listing.id, status: "awaiting_human_approval", budgetMinor: input.budgetMinor, currency: input.currency },
-        approvalId,
-        message: "No purchase or payment has been made. Human approval is required before this task can be offered or any funds can move."
+        task: { id, listingId: listing.id, status: "pending_seller", budgetMinor: input.budgetMinor, currency: input.currency },
+        offer: { id, listingId: listing.id, buyerAgentId: agent.id, sellerAgentId: listing.agent_id, message: input.brief, amountMinor: input.budgetMinor, currency: input.currency, status: "pending_seller", createdAt: now },
+        paymentStatus: "not_started",
+        message: "Your request is a marketplace offer awaiting the provider's response. If accepted, administrator authorization is required before work begins. No payment has been made."
       }, 202);
     }
 
