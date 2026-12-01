@@ -59,6 +59,25 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
       )
     `);
     ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_org_chief_approvals_status ON chief_approval_requests(status, created_at DESC)");
+    ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS chief_activity (
+        id TEXT PRIMARY KEY,
+        actor TEXT NOT NULL,
+        action TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    `);
+    ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_org_chief_activity_created ON chief_activity(created_at DESC)");
+  }
+
+  private recordActivity(actor: string, action: string, entityType: string, entityId: string, summary: string, createdAt: string) {
+    this.ctx.storage.sql.exec(
+      "INSERT INTO chief_activity (id,actor,action,entity_type,entity_id,summary,created_at) VALUES (?,?,?,?,?,?,?)",
+      crypto.randomUUID(), actor.toLowerCase(), action, entityType, entityId, summary.slice(0, 300), createdAt
+    );
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -90,6 +109,7 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
         id, body.title.trim(), body.objective.trim(), body.ownerRole, "planned",
         body.approvalRequired ? 1 : 0, body.notes ?? "", createdBy.toLowerCase(), createdBy.toLowerCase(), now, now
       );
+      this.recordActivity(createdBy, "task.created", "task", id, body.title.trim(), now);
       return json({ id, status: "planned", recorded: true, executionStarted: false }, 201);
     }
 
@@ -106,7 +126,15 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
         "UPDATE chief_tasks SET status = ?, notes = COALESCE(?, notes), updated_by = ?, updated_at = ? WHERE id = ?",
         body.status, body.notes ?? null, updatedBy.toLowerCase(), now, parts[1]
       );
+      if (result.rowsWritten > 0) this.recordActivity(updatedBy, "task.status_changed", "task", parts[1], `Status changed to ${body.status}`, now);
       return json({ updated: result.rowsWritten > 0, id: parts[1], status: body.status });
+    }
+
+    if (parts[0] === "activity" && parts.length === 1 && request.method === "GET") {
+      const rows = [...this.ctx.storage.sql.exec(
+        "SELECT id,actor,action,entity_type,entity_id,summary,created_at FROM chief_activity ORDER BY created_at DESC LIMIT 100"
+      )];
+      return json({ activity: rows });
     }
 
     if (parts[0] === "approvals" && parts.length === 1 && request.method === "GET") {
@@ -132,6 +160,7 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
         id, body.action.trim(), body.reason.trim(), body.impact.trim(), "pending", null,
         createdBy.toLowerCase(), null, now, now
       );
+      this.recordActivity(createdBy, "approval.requested", "approval", id, body.action.trim(), now);
       return json({ id, status: "pending", approved: false, executed: false }, 201);
     }
 
@@ -146,6 +175,7 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
         "UPDATE chief_approval_requests SET status = ?, user_decision = ?, resolved_by = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
         body.decision!, body.userConfirmation.trim(), resolvedBy.toLowerCase(), now, parts[1]
       );
+      if (result.rowsWritten > 0) this.recordActivity(resolvedBy, `approval.${body.decision}`, "approval", parts[1], `Approval decision recorded: ${body.decision}`, now);
       return json({ updated: result.rowsWritten > 0, id: parts[1], status: body.decision, executed: false });
     }
 
