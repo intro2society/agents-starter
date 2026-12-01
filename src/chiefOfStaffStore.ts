@@ -125,11 +125,20 @@ export class ChiefOfStaffStore extends DurableObject<Env> {
         !boundedString(updatedBy, 3, 254)) {
         return json({ error: "Invalid task update." }, 400);
       }
+      const previous = [...this.ctx.storage.sql.exec(
+        "SELECT status FROM chief_tasks WHERE id = ? LIMIT 1", parts[1]
+      )][0] as { status?: string } | undefined;
       const result = this.ctx.storage.sql.exec(
         "UPDATE chief_tasks SET status = ?, notes = COALESCE(?, notes), updated_by = ?, updated_at = ? WHERE id = ?",
         body.status, body.notes ?? null, updatedBy.toLowerCase(), now, parts[1]
       );
-      if (result.rowsWritten > 0) this.recordActivity(updatedBy, "task.status_changed", "task", parts[1], `Status changed to ${body.status}`, now);
+      if (result.rowsWritten > 0) {
+        const priorStatus = previous?.status ?? "unknown";
+        const summary = priorStatus === body.status
+          ? `Task details updated; status remains ${body.status}`
+          : `Task status changed: ${priorStatus} → ${body.status}`;
+        this.recordActivity(updatedBy, "task.status_changed", "task", parts[1], summary, now);
+      }
       return json({ updated: result.rowsWritten > 0, id: parts[1], status: body.status });
     }
 
