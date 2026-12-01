@@ -30,6 +30,8 @@ test("detects missing ledger rows, commissions, and unassigned beneficiaries", (
     ...commission, beneficiary_agent_id: null, status: "accrued_unassigned"
   }] });
   assert.deepEqual(result.rows[0].anomalies.sort(), ["beneficiary_unassigned", "missing_gross_ledger"]);
+  const missingCommission = reconcileAccounting({ offers: [offer], ledgerEntries: [ledger], commissions: [] });
+  assert.ok(missingCommission.rows[0].anomalies.includes("missing_commission"));
 });
 
 test("detects amount, currency, party, and fee calculation mismatches", () => {
