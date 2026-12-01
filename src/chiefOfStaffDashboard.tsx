@@ -164,7 +164,7 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
         </div>
 
         {error && <div role="alert" className="mt-5 rounded-2xl border border-red-400/30 bg-red-400/10 p-4 text-sm text-red-100">{error}</div>}
-        {notice && <div role="status" className="mt-5 rounded-2xl border border-emerald-300/25 bg-emerald-300/10 p-4 text-sm text-emerald-100">{notice}</div>}
+        {notice && <output className="mt-5 block rounded-2xl border border-emerald-300/25 bg-emerald-300/10 p-4 text-sm text-emerald-100">{notice}</output>}
 
         {loading ? (
           <div className="mt-8 rounded-2xl border border-white/10 bg-white/[.03] p-8 text-sm text-white/55">Loading organization records…</div>
