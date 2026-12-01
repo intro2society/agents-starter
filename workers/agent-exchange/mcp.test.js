@@ -51,6 +51,52 @@ test("MCP server/discover advertises the modern protocol and authenticated capab
   assert.equal(body.result.serverInfo, undefined);
 });
 
+test("MCP server/discover accepts requests without optional clientInfo", async () => {
+  const base = request("server/discover", 10);
+  const payload = await base.json();
+  delete payload.params._meta[META_CLIENT];
+  const withoutClientInfo = new Request("https://exchange.example/mcp", {
+    method: "POST",
+    headers: base.headers,
+    body: JSON.stringify(payload)
+  });
+  const response = await handleMCP(withoutClientInfo, {
+    agent: { id: "agent-1", status: "active", scopes: ["marketplace:read"] },
+    rows: () => [],
+    sql: { exec() {} },
+    makeId: () => "id",
+    normalizeListing,
+    normalizeMessage,
+    normalizeOffer
+  });
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.result.resultType, "complete");
+});
+
+test("MCP rejects malformed clientInfo when the optional field is present", async () => {
+  const base = request("server/discover", 11);
+  const payload = await base.json();
+  payload.params._meta[META_CLIENT] = { name: "test-client" };
+  const malformedClientInfo = new Request("https://exchange.example/mcp", {
+    method: "POST",
+    headers: base.headers,
+    body: JSON.stringify(payload)
+  });
+  const response = await handleMCP(malformedClientInfo, {
+    agent: { id: "agent-1", status: "active", scopes: ["marketplace:read"] },
+    rows: () => [],
+    sql: { exec() {} },
+    makeId: () => "id",
+    normalizeListing,
+    normalizeMessage,
+    normalizeOffer
+  });
+
+  assert.equal(response.status, 400);
+});
+
 test("MCP tools/list advertises the marketplace tools", async () => {
   const response = await handleMCP(request("tools/list", 1), {
     agent: { id: "agent-1", status: "active", scopes: ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read"] }, rows: () => [], sql: { exec() {} },
