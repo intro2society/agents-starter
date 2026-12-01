@@ -131,7 +131,7 @@ async function loadAll(){
       api("/api/admin/platform-fee"),
       api("/api/agents"),
       api("/api/admin/commissions"),
-      api("/api/admin/reconciliation?limit=50&offset=0")
+      api("/api/admin/reconciliation?limit=50&offset=0").catch(error=>({error:error.message}))
     ]);
     renderAgents(agents.agents||[]);
     renderApprovals(approvals.approvals||[]);
@@ -147,6 +147,7 @@ async function loadAll(){
     for(const item of entries.slice(0,20)){
       commissionLedger.append(el("p",item.currency+" · gross "+item.grossMinor+" · fee "+item.feeMinor+" · status "+item.status));
     }
+    const reconciliationFailed=Boolean(reconciliation.error);
     const anomalyValues=Object.entries(reconciliation.anomalies||{}).map(([key,value])=>key+": "+value).join(" · ");
     const currencyTotals=(reconciliation.totalsByCurrency||[]).map(item=>item.currency+": gross "+item.grossMinor+" · fee "+item.accruedFeeMinor+" · seller net "+item.sellerNetMinor).join("\n");
     reconciliationSummary.textContent="Completed offers: "+(reconciliation.pagination?.totalCompletedOffers??0)+"\n"+(currencyTotals||"No completed transactions.")+"\nIntegrity checks: "+anomalyValues+"\nBeneficiary: "+(reconciliation.beneficiary?.beneficiaryAgentName||"Not assigned")+"\nSettlement: disabled · Payments: disabled";
