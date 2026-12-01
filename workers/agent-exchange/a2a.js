@@ -176,7 +176,7 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
       taskId, agent.id
     )[0];
     if (!offer) return rpcError(id, -32001, "Task not found.", 404);
-    return response({ jsonrpc: "2.0", id, result: { task: toTask(offer) } });
+    return response({ jsonrpc: "2.0", id, result: toTask(offer) });
   }
 
   if (method === "tasks/cancel") {
@@ -207,7 +207,7 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
       taskId, agent.id
     )[0];
     if (!updated) return rpcError(id, -32603, "Canceled offer could not be reloaded.", 500);
-    return response({ jsonrpc: "2.0", id, result: { task: toTask(updated) } });
+    return response({ jsonrpc: "2.0", id, result: toTask(updated) });
   }
 
   return rpcError(id, -32601, `Method not found: ${rpc.method}`, 404);
