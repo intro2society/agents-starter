@@ -96,6 +96,49 @@ test("verified session endpoint returns the server-derived role", async () => {
   assert.deepEqual(await response?.json(), { role: "admin" });
 });
 
+test("viewer can read service health without receiving write access", async () => {
+  let checkedUrl = "";
+  const env = makeEnv() as unknown as {
+    INTRO2SOCIETY_HUB: { fetch: (input: RequestInfo | URL) => Promise<Response> };
+  };
+  env.INTRO2SOCIETY_HUB = {
+    fetch: async (input) => {
+      checkedUrl = String(input);
+      return Response.json({
+        ok: false,
+        services: {
+          agentStarter: { ok: true, status: 200 },
+          probatePortal: { ok: false, status: 503 }
+        }
+      }, { status: 503 });
+    }
+  };
+  const token = await accessToken("viewer@example.org");
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/services", {
+      headers: { "Cf-Access-Jwt-Assertion": token }
+    }),
+    env as unknown as Env
+  );
+  assert.equal(response?.status, 200);
+  const payload = await response?.json() as { ok: boolean; services: Record<string, { ok: boolean; status: number }>; checkedAt: string };
+  assert.equal(payload.ok, false);
+  assert.equal(payload.services.probatePortal.status, 503);
+  assert.ok(Number.isFinite(Date.parse(payload.checkedAt)));
+  assert.equal(checkedUrl, "https://internal.invalid/__hub/check");
+});
+
+test("service health endpoint fails closed when the hub binding is missing", async () => {
+  const token = await accessToken("admin@example.org");
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/services", {
+      headers: { "Cf-Access-Jwt-Assertion": token }
+    }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 503);
+});
+
 test("admin may submit an approval decision to the protected store", async () => {
   const token = await accessToken("admin@example.org");
   let forwarded = false;
