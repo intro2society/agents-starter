@@ -113,7 +113,7 @@ export async function handleChiefOfStaffApiRequest(request: Request, env: Env): 
   if (!["GET", "POST", "PATCH"].includes(request.method)) return jsonError("Method not allowed.", 405);
   const contentLengthHeader = request.headers.get("Content-Length");
   if (contentLengthHeader !== null) {
-    if (!/^\\d+$/.test(contentLengthHeader)) return jsonError("Invalid Content-Length.", 400);
+    if (!/^[0-9]+$/.test(contentLengthHeader)) return jsonError("Invalid Content-Length.", 400);
     const contentLength = Number(contentLengthHeader);
     if (!Number.isSafeInteger(contentLength)) return jsonError("Invalid Content-Length.", 400);
     if (contentLength > 16_384) return jsonError("Request body too large.", 413);
