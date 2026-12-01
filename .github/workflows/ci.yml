@@ -73,7 +73,7 @@ jobs:
 
       - name: Test Agent Exchange admin console
         run: node --test workers/agent-exchange/admin.test.js
-
+\n      - name: Test Agent Exchange accounting reconciliation\n        run: node --test workers/agent-exchange/reconciliation.test.js\n
       - name: Test CREAMMsoda116 investment eligibility policy
         run: node --test workers/agent-exchange/buying-policy.test.js
 
