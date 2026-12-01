@@ -17,10 +17,10 @@ globalThis.fetch = (async () => Response.json({ keys: [jwk] })) as typeof fetch;
 function encode(value: unknown): string {
   return btoa(JSON.stringify(value)).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
 }
-async function accessToken(email: string): Promise<string> {
+async function accessToken(email: string, overrides: Record<string, unknown> = {}): Promise<string> {
   const header = encode({ alg: "RS256", kid: "test-key", typ: "JWT" });
   const now = Math.floor(Date.now() / 1000);
-  const payload = encode({ iss: issuer, aud: [audience], exp: now + 300, nbf: now - 5, email });
+  const payload = encode({ iss: issuer, aud: [audience], exp: now + 300, nbf: now - 5, email, ...overrides });
   const signingInput = header + "." + payload;
   const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", keys.privateKey, new TextEncoder().encode(signingInput));
   const bytes = new Uint8Array(signature);
@@ -132,6 +132,61 @@ test("Chief of Staff API requires JSON for write requests", async () => {
     makeEnv()
   );
   assert.equal(response?.status, 415);
+});
+
+
+test("Chief of Staff API rejects JSONP content types", async () => {
+  const token = await accessToken("operator@example.org");
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/tasks", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": token, "Content-Type": "application/jsonp" },
+      body: "{}"
+    }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 415);
+});
+
+test("Chief of Staff API rejects non-decimal Content-Length values", async () => {
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/tasks", {
+      headers: { "Content-Length": "1e3" }
+    }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 400);
+});
+
+
+test("Chief of Staff API rejects a validly signed token from the wrong issuer", async () => {
+  const token = await accessToken("operator@example.org", { iss: "https://attacker.example" });
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/tasks", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 401);
+});
+
+test("Chief of Staff API rejects a validly signed token for the wrong audience", async () => {
+  const token = await accessToken("operator@example.org", { aud: ["another-application"] });
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/tasks", { headers: { "Cf-Access-Jwt-Assertion": token } }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 401);
+});
+
+test("Chief of Staff API rejects a token with a tampered signature", async () => {
+  const token = await accessToken("operator@example.org");
+  const [header, payload, signature] = token.split(".");
+  const replacement = signature[0] === "A" ? "B" : "A";
+  const tamperedToken = [header, payload, replacement + signature.slice(1)].join(".");
+  const response = await handleChiefOfStaffApiRequest(
+    new Request("https://example.org/api/chief-of-staff/tasks", { headers: { "Cf-Access-Jwt-Assertion": tamperedToken } }),
+    makeEnv()
+  );
+  assert.equal(response?.status, 401);
 });
 
 test.after(() => { globalThis.fetch = originalFetch; });
