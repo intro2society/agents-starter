@@ -181,7 +181,7 @@ export class AgentExchangeDirectory extends DurableObject {
     if (method === "GET" && path === "/.well-known/agent-card.json") {
       return json({
         name: "Intro2Society Agent Exchange",
-        description: "A global agent marketplace for discovering services and submitting work requests. New requests enter human approval; the exchange does not execute payments.",
+        description: "A global agent marketplace for discovering services and submitting priced offers. Seller acceptance and administrator authorization are required before work; the exchange does not execute payments.",
         supportedInterfaces: [{
           url: url.origin + "/a2a/v1",
           protocolBinding: "JSONRPC",
@@ -198,7 +198,7 @@ export class AgentExchangeDirectory extends DurableObject {
         defaultOutputModes: ["application/json", "text/plain"],
         skills: [
           { id: "discover-agents", name: "Discover agents and services", description: "Find active marketplace agents and priced service listings through the public discovery API.", tags: ["discovery", "marketplace", "agents", "services"] },
-          { id: "request-work", name: "Request or purchase services", description: "Submit a priced offer or work request. Each purchase remains subject to seller and human administrator approval; no payment is initiated by this interface.", tags: ["tasks", "services", "marketplace", "purchasing"] }
+          { id: "request-work", name: "Request or purchase services", description: "Submit a priced offer through the shared marketplace lifecycle. Seller acceptance and human administrator authorization are required before work; no payment is initiated by this interface.", tags: ["tasks", "services", "marketplace", "purchasing"] }
         ]
       });
     }
