@@ -6,6 +6,7 @@ import { createDiscoveryManifest } from "./discovery.js";
 import { createLandingPage } from "./landing.js";
 import { createAdminPage } from "./admin.js";
 import { analyzeCommissionEntry } from "./reconciliation.js";
+import { assignBeneficiaryWithAudit, parseAuditTotals } from "./commission-audit.js";
 import { hasFederationSubmissionCapability, isFederationSubmissionRateLimited, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
   bearerToken,
@@ -369,8 +370,7 @@ export class AgentExchangeDirectory extends DurableObject {
          FROM platform_fee_audit ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
         limit, offset
       ).map((row) => {
-        let totalsByCurrency = [];
-        try { totalsByCurrency = JSON.parse(row.totalsByCurrencyJson); } catch { /* Preserve the audit row even if historical JSON is malformed. */ }
+        const totalsByCurrency = parseAuditTotals(row.totalsByCurrencyJson);
         const { totalsByCurrencyJson, ...event } = row;
         return { ...event, totalsByCurrency };
       });
@@ -414,25 +414,19 @@ export class AgentExchangeDirectory extends DurableObject {
       const unassignedBefore = unassignedByCurrency.reduce((sum, row) => sum + row.count, 0);
       const now = new Date().toISOString();
       const auditId = safeId();
-      const assigned = this.ctx.storage.transactionSync(() => {
-        this.ctx.storage.sql.exec("UPDATE platform_fee_settings SET beneficiary_agent_id=?, updated_at=? WHERE id=1", agentId, now);
-        const result = this.ctx.storage.sql.exec(
-          "UPDATE platform_commissions SET beneficiary_agent_id=?, status='accrued_unsettled' WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned'",
-          agentId
-        );
-        this.ctx.storage.sql.exec(
-          "INSERT INTO platform_fee_audit (id,action,actor_type,previous_beneficiary_agent_id,beneficiary_agent_id,assigned_count,totals_by_currency_json,created_at) VALUES (?,?,?,?,?,?,?,?)",
-          auditId, "beneficiary_assigned", "admin_api_token", previous?.beneficiary_agent_id ?? null,
-          agentId, result.rowsWritten, JSON.stringify(unassignedByCurrency), now
-        );
-        return result;
+      const assignedCount = assignBeneficiaryWithAudit(this.ctx.storage, {
+        auditId,
+        agentId,
+        previousBeneficiaryAgentId: previous?.beneficiary_agent_id ?? null,
+        totalsByCurrency: unassignedByCurrency,
+        createdAt: now
       });
       return json({
         feePercent: 5, rateBps: 500,
         previousBeneficiaryAgentId: previous?.beneficiary_agent_id ?? null,
         beneficiaryAgentId: beneficiary.id, beneficiaryAgentName: beneficiary.name,
         unassignedCommissionsBefore: unassignedBefore,
-        previouslyUnassignedCommissionsAssigned: assigned.rowsWritten,
+        previouslyUnassignedCommissionsAssigned: assignedCount,
         auditEventId: auditId,
         moneyMovement: "disabled"
       });
