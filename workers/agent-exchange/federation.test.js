@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateRemoteAgentCard, assertOutboundDispatchDisabled, normalizeAllowedHostname, hasFederationSubmissionCapability } from "./federation.js";
+import { validateRemoteAgentCard, assertOutboundDispatchDisabled, normalizeAllowedHostname, hasFederationSubmissionCapability, isFederationSubmissionRateLimited } from "./federation.js";
 
 const base = {
   name: "Independent Research Agent",
@@ -75,6 +75,15 @@ test("normalizes plain DNS hostnames and rejects unsafe allowlist entries", () =
   }
 });
 
+
+test("federation submission rate limit allows five attempts and blocks the sixth", () => {
+  assert.equal(isFederationSubmissionRateLimited(1), false);
+  assert.equal(isFederationSubmissionRateLimited(5), false);
+  assert.equal(isFederationSubmissionRateLimited(6), true);
+  assert.equal(isFederationSubmissionRateLimited(0), false);
+  assert.equal(isFederationSubmissionRateLimited(undefined), true);
+  assert.equal(isFederationSubmissionRateLimited(1, 0), true);
+});
 
 test("federation submission requires an active credential with federation:submit", () => {
   assert.equal(hasFederationSubmissionCapability(null), false);
