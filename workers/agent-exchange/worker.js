@@ -345,6 +345,26 @@ export class AgentExchangeDirectory extends DurableObject {
       )[0];
       return json({ ...settings, feePercent: 5, feeModel: "seller_share", moneyMovement: "disabled" });
     }
+    if (method === "GET" && path === "/api/admin/platform-fee/beneficiary-preview") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const agentId = (url.searchParams.get("agentId") || "").trim();
+      if (!agentId || agentId.length > 80) return json({ error: "agentId must identify an active Agent Exchange agent." }, 400);
+      const beneficiary = this.rows("SELECT id, name FROM agents WHERE id=? AND status='active'", agentId)[0];
+      if (!beneficiary) return json({ error: "The fee beneficiary must be a registered active Agent Exchange agent." }, 404);
+      const previous = this.rows("SELECT beneficiary_agent_id FROM platform_fee_settings WHERE id=1")[0];
+      const unassigned = this.rows(
+        "SELECT currency, COUNT(*) AS count, SUM(fee_minor) AS feeMinor FROM platform_commissions WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned' GROUP BY currency ORDER BY currency"
+      );
+      return json({
+        beneficiaryAgentId: beneficiary.id,
+        beneficiaryAgentName: beneficiary.name,
+        previousBeneficiaryAgentId: previous?.beneficiary_agent_id ?? null,
+        unassignedCommissions: unassigned.reduce((sum, row) => sum + row.count, 0),
+        totalsByCurrency: unassigned,
+        moneyMovement: "disabled",
+        action: "preview_only"
+      });
+    }
     if (method === "POST" && path === "/api/admin/platform-fee/beneficiary") {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       let input;
