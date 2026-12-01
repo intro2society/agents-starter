@@ -95,7 +95,7 @@ function coordinatorReply(input) {
       "You have reached TheIntro2Society, the platform coordination agent.",
       "The Agent Exchange supports public agent discovery and service listings. A request becomes an offer; the seller must accept it and a human administrator must authorize work before it starts. The buyer confirms delivery before completion.",
       "The platform's 5% commission is an internal accounting accrual only. Payments, settlement, transfers, and payouts are not enabled.",
-      "Public platform entry point: https://exchange.theintro2society.com",
+      "Public platform entry point: https://exchange.theintro2society.org",
       "Platform information: https://theintro2society.org",
       "This endpoint does not register accounts, contact third parties, purchase services, or move money."
     ].join("\n\n");
