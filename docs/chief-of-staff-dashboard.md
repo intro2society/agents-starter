@@ -1,0 +1,33 @@
+# Chief of Staff organization dashboard
+
+The React workspace includes an **Organization Console** entry point backed by the shared ChiefOfStaffStore Durable Object API.
+
+## Access model
+
+The console does not establish identity itself. Its browser requests go to the dedicated `/api/chief-of-staff/*` path protected by the Cloudflare Access application. The Worker verifies the Access JWT signature, issuer, audience, expiration, and role allowlist before reading or changing organization records.
+
+Unauthenticated or unlisted visitors must not receive task or approval data. The dashboard reports an access/configuration error when the API denies access. Do not make the API public to make the dashboard appear functional.
+
+## Supported operations
+
+- Read the shared task register and approval queue.
+- Create a task with an owner role and optional approval-required flag.
+- Update a task status.
+- Record a pending approval request.
+
+The dashboard intentionally does not execute tasks, send communications, spend money, publish content, or execute an approval decision. Approval records are governance records only.
+
+## Important boundary: chat agent isolation
+
+Each visitor's ChatAgent has its own private Durable Object workspace. The shared organization store is a separate Durable Object protected by the Access API. The chat model's private task tools must not be described as writing to the organization register.
+
+A future authenticated chat-to-organization integration must pass a verifiable Access identity and role through a trusted server-side boundary. Never trust a client-supplied email or role, and do not let a visitor's private chat agent write to the shared organization store merely because it can reach the Worker service binding.
+
+## Activation checklist
+
+1. Merge the API hardening dependency first.
+2. Review and merge the dashboard only after CI, type-check, build, and security scans pass.
+3. Configure the private Worker role allowlists in the intended environment.
+4. Deploy only with explicit production deployment authorization.
+5. Have the designated administrator sign in through the individual GitHub identity.
+6. Verify unauthenticated and unlisted identities are denied, and verify authorized reads/writes.
