@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { isAllowedOrigin } from "./cors.js";
+import { addVaryOrigin, isAllowedOrigin } from "./cors.js";
 import { handleA2A } from "./a2a.js";
 import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
@@ -776,10 +776,7 @@ export default {
         headers.set("access-control-allow-origin", origin);
         headers.set("access-control-allow-headers", "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version");
         headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
-        const vary = headers.get("vary");
-        if (!vary || !vary.split(",").some((value) => value.trim().toLowerCase() === "origin")) {
-          headers.set("vary", vary ? `${vary}, Origin` : "Origin");
-        }
+        addVaryOrigin(headers);
       }
       return new Response(response.body, {
         status: response.status,
