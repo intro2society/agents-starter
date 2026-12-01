@@ -14,6 +14,7 @@ const valid = {
   feeRateBps: 500,
   sellerNetMinor: 2375,
   beneficiaryAgentId: "platform-agent",
+  beneficiaryAgentStatus: "active",
   commissionStatus: "accrued_unsettled"
 };
 
@@ -71,4 +72,12 @@ test("reconciliation validates half-up rounding and the 95 percent seller net", 
     ...valid,
     sellerNetMinor: 2374
   }).issues.includes("commission_mismatch"));
+});
+
+test("reconciliation flags a beneficiary that is no longer an active agent", () => {
+  const result = analyzeCommissionEntry({
+    ...valid,
+    beneficiaryAgentStatus: "suspended"
+  });
+  assert.deepEqual(result.issues, ["beneficiary_inactive"]);
 });
