@@ -371,7 +371,7 @@ export class AgentExchangeDirectory extends DurableObject {
       if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) return json({ error: "offset must be an integer from 0 to 100000." }, 400);
       const from = url.searchParams.get("from");
       const to = url.searchParams.get("to");
-      const validIso = (value) => typeof value === "string" && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+      const validIso = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
       if ((from && !validIso(from)) || (to && !validIso(to))) return json({ error: "from and to must be UTC ISO timestamps with milliseconds." }, 400);
       if (from && to && Date.parse(from) >= Date.parse(to)) return json({ error: "from must be earlier than to." }, 400);
       const filters = [];
