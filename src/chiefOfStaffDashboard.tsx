@@ -24,6 +24,13 @@ type Activity = {
   created_at: string;
 };
 
+type ServiceHealth = { ok: boolean; status: number };
+type ServiceSnapshot = {
+  ok: boolean;
+  services: Record<string, ServiceHealth>;
+  checkedAt: string;
+};
+
 type Approval = {
   id: string;
   action: string;
@@ -69,6 +76,8 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [activity, setActivity] = useState<Activity[]>([]);
+  const [serviceHealth, setServiceHealth] = useState<ServiceSnapshot | null>(null);
+  const [serviceHealthError, setServiceHealthError] = useState("");
   const [role, setRole] = useState<"viewer" | "operator" | "admin" | null>(null);
   const [decisionInputs, setDecisionInputs] = useState<Record<string, { decision: "approved" | "rejected"; confirmation: string }>>({});
   const [loading, setLoading] = useState(true);
@@ -87,16 +96,26 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
     setLoading(true);
     setError("");
     try {
-      const [taskData, approvalData, activityData, session] = await Promise.all([
+      const [taskData, approvalData, activityData, session, services] = await Promise.all([
         api<{ tasks: Task[] }>("/tasks"),
         api<{ approvals: Approval[] }>("/approvals"),
         api<{ activity: Activity[] }>("/activity"),
-        api<{ role: "viewer" | "operator" | "admin" }>("/session")
+        api<{ role: "viewer" | "operator" | "admin" }>("/session"),
+        api<ServiceSnapshot>("/services").catch((err: unknown) => {
+          setServiceHealthError(err instanceof Error ? err.message : "Service health is unavailable.");
+          return null;
+        })
       ]);
       setTasks(taskData.tasks);
       setApprovals(approvalData.approvals);
       setActivity(activityData.activity);
       setRole(session.role);
+      if (services) {
+        setServiceHealth(services);
+        setServiceHealthError("");
+      } else {
+        setServiceHealth(null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load organization records.");
     } finally {
@@ -226,6 +245,37 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
                   <div className="mt-1 text-[10px] uppercase tracking-[.16em] text-white/40">{label}</div>
                 </div>
               ))}
+            </section>
+
+            <section className="mt-7 rounded-3xl border border-white/10 bg-[#171914] p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div><p className="text-[10px] uppercase tracking-[.2em] text-emerald-200/65">Live diagnostics</p><h2 className="mt-1 text-xl font-semibold">Connected services</h2></div>
+                <span className="text-xs text-white/40">{serviceHealth ? `Checked ${new Date(serviceHealth.checkedAt).toLocaleTimeString()}` : "Health not verified"}</span>
+              </div>
+              {serviceHealth ? (
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {[
+                    ["Business Research Agent", "agentStarter"],
+                    ["Probate Portal", "probatePortal"],
+                    ["Community Blackboard", "communityBlackboard"],
+                    ["Probate Opportunity Scraper", "probateScraper"]
+                  ].map(([label, key]) => {
+                    const result = serviceHealth.services[key];
+                    return (
+                      <article key={key} className="rounded-2xl border border-white/10 bg-black/15 p-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-medium text-white/80">{label}</span>
+                          <span className={result?.ok ? "rounded-full bg-emerald-300/10 px-2 py-1 text-[10px] uppercase text-emerald-100" : "rounded-full bg-red-300/10 px-2 py-1 text-[10px] uppercase text-red-100"}>{result?.ok ? "Healthy" : "Issue"}</span>
+                        </div>
+                        <p className="mt-2 text-xs text-white/40">{result ? `HTTP ${result.status}` : "No health result returned"}</p>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p role="status" className="mt-4 text-sm text-white/45">{serviceHealthError || "Service health has not been checked."}</p>
+              )}
+              <p className="mt-3 text-[10px] leading-5 text-white/30">Read-only checks through the existing internal service hub. A successful health response confirms the endpoint responded, not that every business workflow is functioning.</p>
             </section>
 
             <section className="mt-7 rounded-3xl border border-white/10 bg-[#171914] p-5 sm:p-6">
