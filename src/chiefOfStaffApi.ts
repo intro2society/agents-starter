@@ -81,7 +81,7 @@ function jsonError(message: string, status: number): Response {
 
 export async function handleChiefOfStaffApiRequest(request: Request, env: Env): Promise<Response | null> {
   const url = new URL(request.url);
-  if (!url.pathname.startsWith("/api/chief-of-staff")) return null;
+  if (url.pathname !== "/api/chief-of-staff" && !url.pathname.startsWith("/api/chief-of-staff/")) return null;
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { Allow: "GET, POST, PATCH, OPTIONS" } });
   if (!["GET", "POST", "PATCH"].includes(request.method)) return jsonError("Method not allowed.", 405);
   const contentLength = Number(request.headers.get("Content-Length") ?? "0");
