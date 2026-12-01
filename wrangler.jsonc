@@ -33,11 +33,19 @@
       {
         "class_name": "ChatAgent",
         "name": "ChatAgent"
+      },
+      {
+        "class_name": "ChiefOfStaffStore",
+        "name": "ChiefOfStaffStore"
       }
     ]
   },
   "exports": {
     "ChatAgent": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "ChiefOfStaffStore": {
       "type": "durable-object",
       "storage": "sqlite"
     }
@@ -73,8 +81,15 @@
         {
           "name": "ChatAgent",
           "class_name": "ChatAgent"
+        },
+        {
+          "class_name": "ChiefOfStaffStore",
+          "name": "ChiefOfStaffStore"
         }
       ]
     }
+  },
+  "vars": {
+    "CHIEF_OF_STAFF_ACCESS_ISSUER": "https://intro2society.cloudflareaccess.com"
   }
 }
