@@ -56,11 +56,11 @@ export function reconcileAccounting({ offers = [], ledgerEntries = [], commissio
     const amountGross = fee?.gross_minor ?? gross?.gross_minor ?? offer?.amount_minor ?? 0;
     const amountFee = fee?.fee_minor ?? 0;
     const amountNet = fee?.seller_net_minor ?? (gross ? gross.gross_minor : 0);
-    const total = totals.get(currency) ?? { currency, recordCount: 0, grossMinor: 0, feeMinor: 0, sellerNetMinor: 0 };
+    const total = totals.get(currency) ?? { currency, recordCount: 0, grossMinor: 0n, feeMinor: 0n, sellerNetMinor: 0n };
     total.recordCount += 1;
-    total.grossMinor += amountGross;
-    total.feeMinor += amountFee;
-    total.sellerNetMinor += amountNet;
+    total.grossMinor += BigInt(amountGross);
+    total.feeMinor += BigInt(amountFee);
+    total.sellerNetMinor += BigInt(amountNet);
     totals.set(currency, total);
 
     rows.push({
@@ -82,7 +82,7 @@ export function reconcileAccounting({ offers = [], ledgerEntries = [], commissio
   rows.sort((a, b) => String(b.completedAt ?? "").localeCompare(String(a.completedAt ?? "")));
   return {
     rows,
-    totalsByCurrency: [...totals.values()].sort((a, b) => a.currency.localeCompare(b.currency)),
+    totalsByCurrency: [...totals.values()].map((total) => ({ ...total, grossMinor: total.grossMinor.toString(), feeMinor: total.feeMinor.toString(), sellerNetMinor: total.sellerNetMinor.toString() })).sort((a, b) => a.currency.localeCompare(b.currency)),
     anomalyCounts,
     recordCount: rows.length,
     anomalousRecordCount: rows.filter((row) => row.anomalies.length > 0).length,
