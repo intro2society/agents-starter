@@ -273,7 +273,7 @@ export function ChiefOfStaffDashboard({ onBack }: { onBack: () => void }) {
                   })}
                 </div>
               ) : (
-                <p role="status" className="mt-4 text-sm text-white/45">{serviceHealthError || "Service health has not been checked."}</p>
+                <output className="mt-4 block text-sm text-white/45">{serviceHealthError || "Service health has not been checked."}</output>
               )}
               <p className="mt-3 text-[10px] leading-5 text-white/30">Read-only checks through the existing internal service hub. A successful health response confirms the endpoint responded, not that every business workflow is functioning.</p>
             </section>
