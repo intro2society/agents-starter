@@ -27,6 +27,18 @@ test("rejects local and private network targets", () => {
   }
 });
 
+test("rejects public IP literals, alternate numeric IPv4 forms, and cloud metadata hosts", () => {
+  for (const url of [
+    "https://8.8.8.8/",
+    "https://2130706433/",
+    "https://0x7f000001/",
+    "https://[2606:4700:4700::1111]/",
+    "https://metadata.google.internal/"
+  ]) {
+    assert.equal(isPublicHttpsUrl(url), null, url);
+  }
+});
+
 test("reads Markdown from the Cloudflare Browser Run binding", async () => {
   const calls: string[] = [];
   const browser = {
