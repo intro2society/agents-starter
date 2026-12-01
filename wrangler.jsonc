@@ -50,5 +50,31 @@
   ],
   "browser": {
     "binding": "BROWSER"
+  },
+  "previews": {
+    "ratelimits": [
+      {
+        "name": "API_RATE_LIMITER",
+        "namespace_id": "1003",
+        "simple": {
+          "limit": 20,
+          "period": 60
+        }
+      }
+    ],
+    "browser": {
+      "binding": "BROWSER"
+    },
+    "ai": {
+      "binding": "AI"
+    },
+    "durable_objects": {
+      "bindings": [
+        {
+          "name": "ChatAgent",
+          "class_name": "ChatAgent"
+        }
+      ]
+    }
   }
 }
