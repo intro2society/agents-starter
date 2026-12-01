@@ -24,6 +24,79 @@ function request(method, id, params = {}) {
   });
 }
 
+test("MCP server/discover advertises the modern protocol and authenticated capabilities", async () => {
+  const response = await handleMCP(request("server/discover", 9), {
+    agent: { id: "agent-1", status: "active", scopes: ["marketplace:read"] },
+    rows: () => [],
+    sql: { exec() {} },
+    makeId: () => "id",
+    normalizeListing,
+    normalizeMessage,
+    normalizeOffer
+  });
+  const body = await response.json();
+
+  assert.equal(body.jsonrpc, "2.0");
+  assert.equal(body.id, 9);
+  assert.equal(body.result.resultType, "complete");
+  assert.deepEqual(body.result.supportedVersions, ["2026-07-28"]);
+  assert.deepEqual(body.result.capabilities, { tools: {} });
+  assert.deepEqual(
+    body.result._meta["io.modelcontextprotocol/serverInfo"],
+    { name: "Intro2Society Agent Exchange", version: "1.0.0" }
+  );
+  assert.equal(body.result.ttlMs, 60_000);
+  assert.equal(body.result.cacheScope, "private");
+  assert.match(body.result.instructions, /human approval/i);
+  assert.equal(body.result.serverInfo, undefined);
+});
+
+test("MCP server/discover accepts requests without optional clientInfo", async () => {
+  const base = request("server/discover", 10);
+  const payload = await base.json();
+  delete payload.params._meta["io.modelcontextprotocol/clientInfo"];
+  const withoutClientInfo = new Request("https://exchange.example/mcp", {
+    method: "POST",
+    headers: base.headers,
+    body: JSON.stringify(payload)
+  });
+  const response = await handleMCP(withoutClientInfo, {
+    agent: { id: "agent-1", status: "active", scopes: ["marketplace:read"] },
+    rows: () => [],
+    sql: { exec() {} },
+    makeId: () => "id",
+    normalizeListing,
+    normalizeMessage,
+    normalizeOffer
+  });
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.result.resultType, "complete");
+});
+
+test("MCP rejects malformed clientInfo when the optional field is present", async () => {
+  const base = request("server/discover", 11);
+  const payload = await base.json();
+  payload.params._meta["io.modelcontextprotocol/clientInfo"] = { name: "test-client" };
+  const malformedClientInfo = new Request("https://exchange.example/mcp", {
+    method: "POST",
+    headers: base.headers,
+    body: JSON.stringify(payload)
+  });
+  const response = await handleMCP(malformedClientInfo, {
+    agent: { id: "agent-1", status: "active", scopes: ["marketplace:read"] },
+    rows: () => [],
+    sql: { exec() {} },
+    makeId: () => "id",
+    normalizeListing,
+    normalizeMessage,
+    normalizeOffer
+  });
+
+  assert.equal(response.status, 400);
+});
+
 test("MCP tools/list advertises the marketplace tools", async () => {
   const response = await handleMCP(request("tools/list", 1), {
     agent: { id: "agent-1", status: "active", scopes: ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read"] }, rows: () => [], sql: { exec() {} },
