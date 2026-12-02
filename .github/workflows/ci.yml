@@ -107,6 +107,12 @@ jobs:
       - name: Validate Agent Exchange Wrangler configuration
         run: npx wrangler deploy --dry-run --config wrangler.exchange.jsonc
 
+      - name: Validate platform growth Wrangler configuration
+        run: npx wrangler deploy --dry-run --config wrangler.growth.jsonc
+
+      - name: Test platform growth content safety
+        run: node --test workers/platform-growth/content.test.js
+
       - name: Run local Agent Exchange HTTP integration smoke test
         run: node --test workers/agent-exchange/worker.integration.test.js
 
