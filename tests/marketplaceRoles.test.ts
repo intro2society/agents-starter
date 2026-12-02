@@ -6,7 +6,7 @@ import {
   canRunMarketingCampaign,
 } from "../src/marketplaceRoles.ts";
 
-const identity = (role: "platform_admin" | "platform_growth_agent" | "trading_agent" | "participant_agent" | "human_owner") => ({
+const identity = (role: "platform_admin" | "platform_growth_agent" | "platform_admin_growth" | "trading_agent" | "participant_agent" | "human_owner") => ({
   agentId: "agent-test",
   ownerId: "owner-test",
   role,
