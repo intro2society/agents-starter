@@ -40,7 +40,8 @@ return PAGE.replace('<section class="panel"><h2>Research worksheet</h2>',panel+'
 export default {async fetch(request,env){const u=new URL(request.url);
 if(u.pathname==='/api/research'){
 if(request.method!=='POST')return new Response('Method not allowed',{status:405,headers:{Allow:'POST'}});
-let rawBody;try{rawBody=await request.text()}catch{return Response.json({error:'Could not read request body.'},{status:400})}if(rawBody.length>8192)return Response.json({error:'Request body is too large.'},{status:413});
+const contentType=request.headers.get('content-type')||'';if(!/^application\\/json(?:\\s*;|$)/i.test(contentType))return Response.json({error:'Content-Type must be application/json.'},{status:415});
+let rawBody;try{rawBody=await request.text()}catch{return Response.json({error:'Could not read request body.'},{status:400})}if(new TextEncoder().encode(rawBody).byteLength>8192)return Response.json({error:'Request body is too large.'},{status:413});
 let body;try{body=JSON.parse(rawBody)}catch{return Response.json({error:'Expected a JSON request body.'},{status:400})}
 const estate=typeof body.estate==='string'?body.estate.trim():'',state=typeof body.state==='string'?body.state.trim():'',county=typeof body.county==='string'?body.county.trim():'',keywords=typeof body.keywords==='string'?body.keywords.trim():'';
 if(!estate||estate.length>120||!STATES.some(s=>s[0]===state)||county.length>120||keywords.length>180)return Response.json({error:'Enter an estate name and a valid state. County and keywords must be 120 and 180 characters or fewer.'},{status:400});
