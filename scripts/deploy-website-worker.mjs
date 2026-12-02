@@ -4,6 +4,9 @@ const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
 const apiToken = process.env.CLOUDFLARE_API_TOKEN;
 const scriptName = "intro2society";
 
+if (process.env.CONFIRM_PRODUCTION_DEPLOY !== "DEPLOY") {
+  throw new Error("Production deployment is blocked. Set CONFIRM_PRODUCTION_DEPLOY=DEPLOY only after explicit approval.");
+}
 if (!accountId || !apiToken) {
   throw new Error("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required.");
 }
