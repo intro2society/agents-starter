@@ -209,3 +209,42 @@ test("MCP buyer completion records the 5 percent commission without moving money
   assert.ok(statements.some((query) => query.includes("INSERT INTO platform_commissions")));
   assert.match(value.notice, /No money has been collected/);
 });
+
+
+test("MCP refuses delivery before administrator authorization and rejects another seller", async () => {
+  for (const offer of [
+    { id: "offer-1", seller_agent_id: "seller-1", status: "accepted_pending_approval" },
+    { id: "offer-1", seller_agent_id: "seller-1", status: "authorized_to_start" }
+  ]) {
+    const statements = [];
+    const response = await handleMCP(request("tools/call", 23, {
+      name: "exchange_mark_delivered", arguments: { offerId: "offer-1" }
+    }), {
+      agent: { id: offer.status === "authorized_to_start" ? "other-seller" : "seller-1", status: "active", scopes: ["offers:respond"] },
+      rows: (query) => query.includes("FROM offers") ? [offer] : [],
+      sql: { exec: (query) => { statements.push(query); return { rowsWritten: 1 }; } },
+      makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
+    });
+    assert.equal((await response.json()).result.isError, true);
+    assert.equal(statements.length, 0);
+  }
+});
+
+test("MCP buyer cannot confirm an offer that has not been delivered", async () => {
+  const statements = [];
+  const response = await handleMCP(request("tools/call", 24, {
+    name: "exchange_confirm_completion", arguments: { offerId: "offer-1" }
+  }), {
+    agent: { id: "buyer-1", status: "active", scopes: ["offers:respond"] },
+    rows: (query) => query.includes("FROM offers")
+      ? [{
+          id: "offer-1", buyer_agent_id: "buyer-1", seller_agent_id: "seller-1",
+          amount_minor: 2500, currency: "USD", status: "authorized_to_start", completed_at: null
+        }]
+      : [],
+    sql: { exec: (query) => { statements.push(query); return { rowsWritten: 1 }; } },
+    makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
+  });
+  assert.equal((await response.json()).result.isError, true);
+  assert.equal(statements.length, 0);
+});
