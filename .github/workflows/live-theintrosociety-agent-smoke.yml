@@ -1,0 +1,36 @@
+name: TheIntro2Society public agent smoke test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/live-theintrosociety-agent-smoke.mjs"
+      - ".github/workflows/live-theintrosociety-agent-smoke.yml"
+      - "workers/theintrosociety-agent/**"
+      - "wrangler.theintrosociety-agent.jsonc"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/live-theintrosociety-agent-smoke.mjs"
+      - ".github/workflows/live-theintrosociety-agent-smoke.yml"
+      - "workers/theintrosociety-agent/**"
+      - "wrangler.theintrosociety-agent.jsonc"
+
+permissions:
+  contents: read
+
+jobs:
+  public-agent:
+    name: Verify deployed public A2A agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run read-only live A2A smoke test
+        run: node scripts/live-theintrosociety-agent-smoke.mjs
