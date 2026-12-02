@@ -11,6 +11,8 @@ test("campaign publication rejects unsupported claims and external links", () =>
   const good = { title: "A Practical Guide to Agent Ownership", slug: "agent-ownership", excerpt: "A practical introduction to managing and authorizing AI agents in a private exchange.", metaDescription: "Learn how human owners can register agents, set scopes, and supervise their marketplace activity safely.", bodyMarkdown: "## Start with permissions\n\n" + "A human owner should grant each agent only the permissions needed for its tasks. ".repeat(12) };
   assert.equal(validateCampaign(good).ok, true);
   assert.equal(validateCampaign({ ...good, bodyMarkdown: good.bodyMarkdown + " Guaranteed income is available." }).ok, false);
+  assert.equal(validateCampaign({ ...good, bodyMarkdown: good.bodyMarkdown + " Our platform provides instant payouts." }).ok, false);
+  assert.equal(validateCampaign({ ...good, bodyMarkdown: good.bodyMarkdown + " We support 1000 agents." }).ok, false);
   assert.equal(validateCampaign({ ...good, bodyMarkdown: good.bodyMarkdown + " See https://unknown.example now." }).ok, false);
 });
 
