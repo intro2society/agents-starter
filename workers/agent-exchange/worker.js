@@ -634,7 +634,7 @@ export class AgentExchangeDirectory extends DurableObject {
       const outcome = this.ctx.storage.transactionSync(() => {
         const quote = this.rows("SELECT id,status FROM investment_purchase_quotes WHERE id=?", id)[0];
         if (!quote) return { notFound: true };
-        if (quote.status !== "active") return { alreadyRevoked: true };
+        if (quote.status !== "active") return { notActive: true, status: quote.status };
         this.ctx.storage.sql.exec("UPDATE investment_purchase_quotes SET status='revoked' WHERE id=? AND status='active'", id);
         this.ctx.storage.sql.exec(
           "INSERT INTO investment_quote_audit (id,quote_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'revoked', 'admin_token', ?, ?)",
@@ -643,7 +643,7 @@ export class AgentExchangeDirectory extends DurableObject {
         return { revoked: true };
       });
       if (outcome.notFound) return json({ error: "Purchase quote not found." }, 404);
-      if (outcome.alreadyRevoked) return json({ error: "Purchase quote has already been revoked." }, 409);
+      if (outcome.notActive) return json({ error: `Purchase quote is not active (status: ${outcome.status}).` }, 409);
       return json({ quoteId: id, status: "revoked", message: "The quote is excluded from future screenings; historical screening results are unchanged." });
     }
 
