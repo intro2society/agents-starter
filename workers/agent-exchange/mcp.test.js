@@ -262,3 +262,18 @@ test("platform administrator and growth roles cannot use MCP commerce tools", as
   assert.equal(response.status, 403);
   assert.match((await response.json()).error.message, /cannot buy or sell/);
 });
+
+test("MCP purchase requests are rejected when owner budget is exceeded", async () => {
+  const response = await handleMCP(request("tools/call", 100, {
+    name: "exchange_create_offer", arguments: {
+      listingId: "listing-1", message: "buy this", amountMinor: 1000, currency: "USD"
+    }
+  }), {
+    agent: { id: "buyer-1", status: "active", scopes: ["offers:write"] },
+    rows: (query) => query.includes("FROM listings") ? [{ id: "listing-1", agent_id: "seller-1", currency: "USD" }] : [],
+    sql: { exec() {} }, makeId: () => "offer-1", normalizeListing, normalizeMessage, normalizeOffer,
+    canSpend: () => ({ allowed: false, reason: "Owner monthly purchase limit exceeded." })
+  });
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error.message, /monthly purchase limit/);
+});
