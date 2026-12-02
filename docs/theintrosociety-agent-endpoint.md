@@ -31,3 +31,12 @@ npx wrangler deploy --dry-run --config wrangler.theintrosociety-agent.jsonc
 ```
 
 A dry run validates configuration and bundling only. It does not publish the Worker or reserve its public hostname.
+
+
+## Public endpoint abuse controls
+
+The public `message/send` route uses the Cloudflare Workers Rate Limiting binding `A2A_RATE_LIMITER` at 30 requests per 60 seconds per source IP. This is a low-friction anonymous endpoint guard, not identity-based authorization.
+
+Cloudflare's Worker rate-limiting binding is approximate and local to each Cloudflare location. It is not a strict global quota; distributed requests and shared NAT/mobile IPs can produce different results. Use Durable Objects for a strict global limit if the endpoint later performs costly or privileged work.
+
+The limiter is configured in `wrangler.theintrosociety-agent.jsonc` with separate production and preview namespaces. Its failure returns HTTP 503 rather than silently accepting traffic when the configured binding errors. The binding is present in the reviewed Wrangler configuration; the currently deployed Worker has not been updated by this PR.
