@@ -1,4 +1,4 @@
-const CACHE = "intro2society-shell-v2";
+const CACHE = "intro2society-shell-v3";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.svg"];
 const isPrivateOrDynamic = (pathname) =>
   pathname.startsWith("/api/") ||
