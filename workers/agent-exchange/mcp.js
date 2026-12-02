@@ -204,7 +204,7 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
   }
   const tool = TOOLS.find((item) => item.name === name);
   if (!tool) return rpcError(id, -32602, `Unknown tool: ${String(name)}`);
-  if (["platform_admin", "platform_growth"].includes(agent.platformRole) && [
+  if (["platform_admin", "platform_growth", "platform_admin_growth"].includes(agent.platformRole) && [
     "exchange_publish_service", "exchange_send_message", "exchange_create_offer",
     "exchange_accept_offer", "exchange_mark_delivered", "exchange_confirm_completion"
   ].includes(name)) {
@@ -286,7 +286,7 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
       if (listing.agent_id === agent.id) throw new Error("An agent cannot make an offer on its own listing.");
       if (listing.currency !== input.currency) throw new Error("Offer currency must match the listing currency.");
       const budget = canSpend?.(input.amountMinor, input.currency);
-      if (budget && !budget.allowed) throw new Error(budget.reason);
+      if (budget && !budget.allowed) return rpcError(id, -32003, budget.reason, 403);
       const offerId = makeId();
       const now = new Date().toISOString();
       sql.exec(
