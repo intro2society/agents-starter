@@ -178,24 +178,64 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
   assert.equal(evidenceList.status, 200);
   assert.equal((await evidenceList.json()).records.length, 3);
 
-  const screening = await fetch(`${base}/api/admin/investment-screen`, {
+  const purchaseQuoteResponse = await fetch(`${base}/api/admin/investment-evidence/purchase-quotes`, {
     method: "POST",
     headers: adminHeaders,
     body: JSON.stringify({
-      proposal: {
-        purpose: "resale",
-        currency: "USD",
-        itemFingerprint,
-        purchasePriceMinor: 8000,
-        expectedHoldingDays: 30,
-        comparableSales: evidenceIds.map((evidenceId) => ({ evidenceId }))
-      }
+      itemFingerprint,
+      currency: "USD",
+      purchasePriceMinor: 8000,
+      taxMinor: 200,
+      shippingMinor: 300,
+      sourceUrl: "https://market.example/current-listing/123",
+      sourceName: "Integration Test Market",
+      sourceRecordId: "purchase-quote-123",
+      notes: "Synthetic local quote; not used for a real purchase."
     })
+  });
+  assert.equal(purchaseQuoteResponse.status, 201);
+  const purchaseQuote = await purchaseQuoteResponse.json();
+  assert.equal(purchaseQuote.verificationStatus, "admin_attested");
+
+  const duplicateQuote = await fetch(`${base}/api/admin/investment-evidence/purchase-quotes`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      itemFingerprint,
+      currency: "USD",
+      purchasePriceMinor: 7000,
+      sourceUrl: "https://market.example/current-listing/other-url",
+      sourceName: "Integration Test Market",
+      sourceRecordId: "purchase-quote-123"
+    })
+  });
+  assert.equal(duplicateQuote.status, 409);
+
+  const quoteList = await fetch(
+    `${base}/api/admin/investment-evidence/purchase-quotes?itemFingerprint=${encodeURIComponent(itemFingerprint)}`,
+    { headers: { Authorization: adminHeaders.Authorization } }
+  );
+  assert.equal(quoteList.status, 200);
+  assert.equal((await quoteList.json()).quotes.length, 1);
+
+  const investmentProposal = {
+    purpose: "resale",
+    purchaseQuoteId: purchaseQuote.quoteId,
+    itemFingerprint,
+    expectedHoldingDays: 30,
+    comparableSales: evidenceIds.map((evidenceId) => ({ evidenceId }))
+  };
+
+  const screening = await fetch(`${base}/api/admin/investment-screen`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({ proposal: investmentProposal })
   });
   assert.equal(screening.status, 200);
   const screeningBody = await screening.json();
   assert.equal(screeningBody.result.eligible, true, `Expected admin screening to be eligible: ${JSON.stringify(screeningBody.result)}`);
   assert.equal(screeningBody.execution, "disabled");
+  assert.equal(screeningBody.purchaseQuote.quoteId, purchaseQuote.quoteId);
 
   const screeningHistory = await fetch(`${base}/api/admin/investment-screenings`, {
     headers: { Authorization: adminHeaders.Authorization }
@@ -203,14 +243,6 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
   assert.equal(screeningHistory.status, 200);
   assert.equal((await screeningHistory.json()).screenings.length, 1);
 
-  const investmentProposal = {
-    purpose: "resale",
-    currency: "USD",
-    itemFingerprint,
-    purchasePriceMinor: 8000,
-    expectedHoldingDays: 30,
-    comparableSales: evidenceIds.map((evidenceId) => ({ evidenceId }))
-  };
   const registration = await fetch(`${base}/api/agents/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
