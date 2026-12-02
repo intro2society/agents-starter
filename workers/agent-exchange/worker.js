@@ -172,10 +172,10 @@ export class AgentExchangeDirectory extends DurableObject {
       sql.exec(`CREATE TABLE IF NOT EXISTS investment_comparable_evidence (
         id TEXT PRIMARY KEY, item_fingerprint TEXT NOT NULL, currency TEXT NOT NULL,
         sale_price_minor INTEGER NOT NULL, sold_at TEXT NOT NULL, evidence_url TEXT NOT NULL,
-        source_name TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '',
+        source_name TEXT NOT NULL, source_record_id TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '',
         verification_status TEXT NOT NULL CHECK (verification_status='admin_attested'),
         created_by TEXT NOT NULL, created_at TEXT NOT NULL,
-        UNIQUE(item_fingerprint,currency,sale_price_minor,sold_at,evidence_url)
+        UNIQUE(item_fingerprint,currency,source_name,source_record_id)
       )`);
       sql.exec("CREATE INDEX IF NOT EXISTS investment_evidence_item_idx ON investment_comparable_evidence(item_fingerprint,currency,sold_at DESC)");
       sql.exec(`CREATE TABLE IF NOT EXISTS investment_evidence_audit (
@@ -407,7 +407,7 @@ export class AgentExchangeDirectory extends DurableObject {
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "limit must be an integer from 1 to 100." }, 400);
         const records = this.rows(
           `SELECT id, item_fingerprint, currency, sale_price_minor, sold_at, evidence_url,
-            source_name, notes, verification_status, created_by, created_at
+            source_name, source_record_id, notes, verification_status, created_by, created_at
            FROM investment_comparable_evidence
            WHERE item_fingerprint=? ORDER BY sold_at DESC LIMIT ?`,
           itemFingerprint, limit
@@ -415,7 +415,7 @@ export class AgentExchangeDirectory extends DurableObject {
         return json({ records: records.map((row) => ({
           evidenceId: row.id, itemFingerprint: row.item_fingerprint, currency: row.currency,
           salePriceMinor: row.sale_price_minor, soldAt: row.sold_at, evidenceUrl: row.evidence_url,
-          sourceName: row.source_name, notes: row.notes, verificationStatus: row.verification_status,
+          sourceName: row.source_name, sourceRecordId: row.source_record_id, notes: row.notes, verificationStatus: row.verification_status,
           createdBy: row.created_by, createdAt: row.created_at
         })) });
       }
@@ -429,21 +429,21 @@ export class AgentExchangeDirectory extends DurableObject {
         const outcome = this.ctx.storage.transactionSync(() => {
           const duplicate = this.rows(
             `SELECT id FROM investment_comparable_evidence
-             WHERE item_fingerprint=? AND currency=? AND sale_price_minor=? AND sold_at=? AND evidence_url=? LIMIT 1`,
-            evidence.itemFingerprint, evidence.currency, evidence.salePriceMinor, evidence.soldAt, evidence.evidenceUrl
+             WHERE item_fingerprint=? AND currency=? AND source_name=? AND source_record_id=? LIMIT 1`,
+            evidence.itemFingerprint, evidence.currency, evidence.sourceName, evidence.sourceRecordId
           )[0];
           if (duplicate) return { duplicateId: duplicate.id };
           const id = safeId();
           this.ctx.storage.sql.exec(
             `INSERT INTO investment_comparable_evidence
-             (id,item_fingerprint,currency,sale_price_minor,sold_at,evidence_url,source_name,notes,verification_status,created_by,created_at)
-             VALUES (?,?,?,?,?,?,?,?, 'admin_attested','admin_token',?)`,
+             (id,item_fingerprint,currency,sale_price_minor,sold_at,evidence_url,source_name,source_record_id,notes,verification_status,created_by,created_at)
+             VALUES (?,?,?,?,?,?,?,?,?, 'admin_attested','admin_token',?)`,
             id, evidence.itemFingerprint, evidence.currency, evidence.salePriceMinor, evidence.soldAt,
-            evidence.evidenceUrl, evidence.sourceName, evidence.notes, now
+            evidence.evidenceUrl, evidence.sourceName, evidence.sourceRecordId, evidence.notes, now
           );
           this.ctx.storage.sql.exec(
             "INSERT INTO investment_evidence_audit (id,evidence_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'created', 'admin_token', ?, ?)",
-            safeId(), id, JSON.stringify({ itemFingerprint: evidence.itemFingerprint, currency: evidence.currency, salePriceMinor: evidence.salePriceMinor, soldAt: evidence.soldAt, evidenceUrl: evidence.evidenceUrl, sourceName: evidence.sourceName }), now
+            safeId(), id, JSON.stringify({ itemFingerprint: evidence.itemFingerprint, currency: evidence.currency, salePriceMinor: evidence.salePriceMinor, soldAt: evidence.soldAt, evidenceUrl: evidence.evidenceUrl, sourceName: evidence.sourceName, sourceRecordId: evidence.sourceRecordId }), now
           );
           return { evidenceId: id };
         });
@@ -489,7 +489,7 @@ export class AgentExchangeDirectory extends DurableObject {
       }
       const placeholders = ids.map(() => "?").join(",");
       const rows = this.rows(
-        `SELECT id, item_fingerprint, currency, sale_price_minor, sold_at, evidence_url, source_name
+        `SELECT id, item_fingerprint, currency, sale_price_minor, sold_at, evidence_url, source_name, source_record_id
          FROM investment_comparable_evidence WHERE verification_status='admin_attested' AND id IN (${placeholders})`,
         ...ids
       );
