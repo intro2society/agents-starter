@@ -28,6 +28,8 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
     "dev",
     "--config",
     "wrangler.exchange.jsonc",
+    "--var",
+    "ADMIN_API_TOKEN:local-test-admin-token",
     "--local",
     // The repository-pinned workerd build supports dates through 2026-11-17; production remains on 2026-11-30.
     "--compatibility-date",
@@ -117,4 +119,93 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
     body: JSON.stringify({ proposal: { purpose: "resale" } })
   });
   assert.equal(investmentScreen.status, 401);
+
+  const adminHeaders = {
+    Authorization: "Bearer local-test-admin-token",
+    "Content-Type": "application/json"
+  };
+  const rejectedContentType = await fetch(`${base}/api/admin/investment-evidence/comparables`, {
+    method: "POST",
+    headers: { Authorization: adminHeaders.Authorization, "Content-Type": "text/plain" },
+    body: "{}"
+  });
+  assert.equal(rejectedContentType.status, 415);
+
+  const itemFingerprint = "integration-test-item-v1";
+  const evidenceIds = [];
+  for (const [index, salePriceMinor] of [12000, 12500, 13000].entries()) {
+    const response = await fetch(`${base}/api/admin/investment-evidence/comparables`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        itemFingerprint,
+        currency: "USD",
+        salePriceMinor,
+        soldAt: new Date(Date.now() - (index + 1) * 86400000).toISOString(),
+        completed: true,
+        evidenceUrl: `https://market.example/completed/${index + 1}`,
+        sourceName: "Integration Test Market",
+        sourceRecordId: `completed-sale-${index + 1}`,
+        notes: "Synthetic local test record; never used for real purchasing."
+      })
+    });
+    assert.equal(response.status, 201);
+    const body = await response.json();
+    assert.equal(body.verificationStatus, "admin_attested");
+    evidenceIds.push(body.evidenceId);
+  }
+
+  const duplicate = await fetch(`${base}/api/admin/investment-evidence/comparables`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      itemFingerprint,
+      currency: "USD",
+      salePriceMinor: 99999,
+      soldAt: new Date(Date.now() - 86400000).toISOString(),
+      completed: true,
+      evidenceUrl: "https://market.example/completed/duplicate-url",
+      sourceName: "Integration Test Market",
+      sourceRecordId: "completed-sale-1"
+    })
+  });
+  assert.equal(duplicate.status, 409);
+
+  const evidenceList = await fetch(
+    `${base}/api/admin/investment-evidence/comparables?itemFingerprint=${encodeURIComponent(itemFingerprint)}`,
+    { headers: { Authorization: adminHeaders.Authorization } }
+  );
+  assert.equal(evidenceList.status, 200);
+  assert.equal((await evidenceList.json()).records.length, 3);
+
+  const screening = await fetch(`${base}/api/admin/investment-screen`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      proposal: {
+        purpose: "resale",
+        currency: "USD",
+        itemFingerprint,
+        purchasePriceMinor: 8000,
+        expectedHoldingDays: 30,
+        comparableSales: evidenceIds.map((evidenceId) => ({ evidenceId }))
+      }
+    })
+  });
+  assert.equal(screening.status, 200);
+  const screeningBody = await screening.json();
+  assert.equal(screeningBody.result.eligible, true);
+  assert.equal(screeningBody.execution, "disabled");
+
+  const screeningHistory = await fetch(`${base}/api/admin/investment-screenings`, {
+    headers: { Authorization: adminHeaders.Authorization }
+  });
+  assert.equal(screeningHistory.status, 200);
+  assert.equal((await screeningHistory.json()).screenings.length, 1);
+
+  const evidenceAudit = await fetch(`${base}/api/admin/investment-evidence/audit`, {
+    headers: { Authorization: adminHeaders.Authorization }
+  });
+  assert.equal(evidenceAudit.status, 200);
+  assert.equal((await evidenceAudit.json()).events.length, 3);
 });
