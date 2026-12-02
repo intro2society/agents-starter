@@ -222,6 +222,10 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
     purpose: "resale",
     purchaseQuoteId: purchaseQuote.quoteId,
     itemFingerprint,
+    // Deliberately forged agent-side values must be ignored in favor of the server quote.
+    currency: "EUR",
+    purchasePriceMinor: 1,
+    shippingMinor: 0,
     expectedHoldingDays: 30,
     comparableSales: evidenceIds.map((evidenceId) => ({ evidenceId }))
   };
@@ -236,6 +240,9 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
   assert.equal(screeningBody.result.eligible, true, `Expected admin screening to be eligible: ${JSON.stringify(screeningBody.result)}`);
   assert.equal(screeningBody.execution, "disabled");
   assert.equal(screeningBody.purchaseQuote.quoteId, purchaseQuote.quoteId);
+  assert.equal(screeningBody.result.currency, "USD");
+  assert.equal(screeningBody.result.purchasePriceMinor, 8000);
+  assert.equal(screeningBody.result.landedCostMinor, 8500);
 
   const screeningHistory = await fetch(`${base}/api/admin/investment-screenings`, {
     headers: { Authorization: adminHeaders.Authorization }
@@ -355,6 +362,27 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
     body: JSON.stringify({ proposal: investmentProposal })
   });
   assert.equal(agentScreenAfterRevoke.status, 403);
+
+  const revokeQuote = await fetch(`${base}/api/admin/investment-evidence/purchase-quotes/${purchaseQuote.quoteId}/revoke`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({ reason: "Integration test verifies purchase quote revocation." })
+  });
+  assert.equal(revokeQuote.status, 200);
+  assert.equal((await revokeQuote.json()).status, "revoked");
+
+  const screeningWithRevokedQuote = await fetch(`${base}/api/admin/investment-screen`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({ proposal: investmentProposal })
+  });
+  assert.equal(screeningWithRevokedQuote.status, 400);
+
+  const quoteAudit = await fetch(`${base}/api/admin/investment-evidence/purchase-quotes/audit`, {
+    headers: { Authorization: adminHeaders.Authorization }
+  });
+  assert.equal(quoteAudit.status, 200);
+  assert.equal((await quoteAudit.json()).events.length, 2);
 
   const revoke = await fetch(`${base}/api/admin/investment-evidence/comparables/${evidenceIds[0]}/revoke`, {
     method: "POST",
