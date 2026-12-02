@@ -200,7 +200,7 @@ export default {
 
     if (request.method === "GET" && path === "/health") return json({ ok: true, service: "intro2society-platform-growth" });
     if (request.method === "GET" && path === "/robots.txt") {
-      return new Response("User-agent: *\\nAllow: /\\nDisallow: /admin/\\nDisallow: /api/\\nDisallow: /webhooks/\\nDisallow: /r/\\nSitemap: https://theintro2society.org/growth/sitemap.xml\\n", {
+      return new Response("User-agent: *\nAllow: /\\nDisallow: /admin/\\nDisallow: /api/\\nDisallow: /webhooks/\\nDisallow: /r/\\nSitemap: https://theintro2society.org/growth/sitemap.xml\\n", {
         headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" }
       });
     }
