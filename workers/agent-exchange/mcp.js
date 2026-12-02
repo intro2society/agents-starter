@@ -204,6 +204,12 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
   }
   const tool = TOOLS.find((item) => item.name === name);
   if (!tool) return rpcError(id, -32602, `Unknown tool: ${String(name)}`);
+  if (["platform_admin", "platform_growth"].includes(agent.platformRole) && [
+    "exchange_publish_service", "exchange_send_message", "exchange_create_offer",
+    "exchange_accept_offer", "exchange_mark_delivered", "exchange_confirm_completion"
+  ].includes(name)) {
+    return rpcError(id, -32003, "Platform administrator/growth identities cannot buy or sell through the marketplace.", 403);
+  }
   const requiredCapability = ({
     exchange_list_agents: "marketplace:read",
     exchange_list_services: "marketplace:read",
