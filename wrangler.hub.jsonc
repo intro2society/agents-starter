@@ -25,10 +25,6 @@
       "service": "agent-starter"
     },
     {
-      "binding": "AGENT_EXCHANGE",
-      "service": "intro2society-agent-exchange"
-    },
-    {
       "binding": "PROBATE_PORTAL",
       "service": "probate-portal"
     },
@@ -47,10 +43,6 @@
       "zone_name": "theintro2society.org"
     },
     {
-      "pattern": "theintro2society.org/exchange*",
-      "zone_name": "theintro2society.org"
-    },
-    {
       "pattern": "theintro2society.org/blackboard*",
       "zone_name": "theintro2society.org"
     },
@@ -60,6 +52,10 @@
     },
     {
       "pattern": "theintro2society.org/api/probate-search*",
+      "zone_name": "theintro2society.org"
+    },
+    {
+      "pattern": "theintro2society.org/api/probate-directory*",
       "zone_name": "theintro2society.org"
     },
     {
