@@ -556,6 +556,99 @@ export class AgentExchangeDirectory extends DurableObject {
       });
     }
 
+    if (path === "/api/admin/investment-evidence/purchase-quotes") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      if (method === "GET") {
+        const itemFingerprint = (url.searchParams.get("itemFingerprint") || "").trim();
+        if (!itemFingerprint || itemFingerprint.length > 200) return json({ error: "itemFingerprint is required and must be at most 200 characters." }, 400);
+        const rows = this.rows(
+          `SELECT id,item_fingerprint,currency,purchase_price_minor,additional_costs_json,source_url,
+            source_name,source_record_id,expires_at,status,created_at
+           FROM investment_purchase_quotes WHERE item_fingerprint=? ORDER BY created_at DESC LIMIT 100`,
+          itemFingerprint
+        );
+        return json({ quotes: rows.map((row) => ({
+          quoteId: row.id, itemFingerprint: row.item_fingerprint, currency: row.currency,
+          purchasePriceMinor: row.purchase_price_minor, additionalCosts: JSON.parse(row.additional_costs_json),
+          sourceUrl: row.source_url, sourceName: row.source_name, sourceRecordId: row.source_record_id,
+          expiresAt: row.expires_at, status: row.status, createdAt: row.created_at
+        })) });
+      }
+      if (method === "POST") {
+        const parsed = await readBoundedAdminJson(request);
+        if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+        let quote;
+        try { quote = normalizePurchaseQuote(parsed.value); }
+        catch (error) { return json({ error: error.message }, 400); }
+        const id = safeId();
+        const now = new Date().toISOString();
+        const outcome = this.ctx.storage.transactionSync(() => {
+          const duplicate = this.rows(
+            "SELECT id FROM investment_purchase_quotes WHERE item_fingerprint=? AND currency=? AND source_name=? AND source_record_id=? LIMIT 1",
+            quote.itemFingerprint, quote.currency, quote.sourceName, quote.sourceRecordId
+          )[0];
+          if (duplicate) return { duplicateId: duplicate.id };
+          this.ctx.storage.sql.exec(
+            `INSERT INTO investment_purchase_quotes
+             (id,item_fingerprint,currency,purchase_price_minor,additional_costs_json,source_url,source_name,source_record_id,notes,verification_status,status,expires_at,created_by,created_at)
+             VALUES (?,?,?,?,?,?,?,?,?,'admin_attested','active',?,'admin_token',?)`,
+            id, quote.itemFingerprint, quote.currency, quote.purchasePriceMinor,
+            JSON.stringify(quote.additionalCosts), quote.sourceUrl, quote.sourceName,
+            quote.sourceRecordId, quote.notes, quote.expiresAt, now
+          );
+          this.ctx.storage.sql.exec(
+            "INSERT INTO investment_quote_audit (id,quote_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'created', 'admin_token', ?, ?)",
+            safeId(), id, JSON.stringify({ itemFingerprint: quote.itemFingerprint, currency: quote.currency, purchasePriceMinor: quote.purchasePriceMinor, landedCostMinor: quote.landedCostMinor, sourceUrl: quote.sourceUrl, sourceName: quote.sourceName, sourceRecordId: quote.sourceRecordId, expiresAt: quote.expiresAt }), now
+          );
+          return { quoteId: id };
+        });
+        if (outcome.duplicateId) return json({ error: "This purchase quote source record already exists.", quoteId: outcome.duplicateId }, 409);
+        return json({
+          quoteId: outcome.quoteId, verificationStatus: "admin_attested", expiresAt: quote.expiresAt,
+          landedCostMinor: quote.landedCostMinor,
+          message: "Stored as administrator-attested acquisition pricing. The Worker did not independently verify the external asking price or fees."
+        }, 201);
+      }
+      return json({ error: "Method not allowed." }, 405);
+    }
+
+    if (method === "POST" && /^\\/api\\/admin\\/investment-evidence\\/purchase-quotes\\/[^/]+\\/revoke$/.test(path)) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[5];
+      const parsed = await readBoundedAdminJson(request);
+      if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+      const reason = typeof parsed.value?.reason === "string" ? parsed.value.reason.trim() : "";
+      if (reason.length < 10 || reason.length > 500) return json({ error: "A revocation reason of 10 to 500 characters is required." }, 400);
+      const now = new Date().toISOString();
+      const outcome = this.ctx.storage.transactionSync(() => {
+        const quote = this.rows("SELECT id,status FROM investment_purchase_quotes WHERE id=?", id)[0];
+        if (!quote) return { notFound: true };
+        if (quote.status !== "active") return { alreadyRevoked: true };
+        this.ctx.storage.sql.exec("UPDATE investment_purchase_quotes SET status='revoked' WHERE id=? AND status='active'", id);
+        this.ctx.storage.sql.exec(
+          "INSERT INTO investment_quote_audit (id,quote_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'revoked', 'admin_token', ?, ?)",
+          safeId(), id, JSON.stringify({ reason }), now
+        );
+        return { revoked: true };
+      });
+      if (outcome.notFound) return json({ error: "Purchase quote not found." }, 404);
+      if (outcome.alreadyRevoked) return json({ error: "Purchase quote has already been revoked." }, 409);
+      return json({ quoteId: id, status: "revoked", message: "The quote is excluded from future screenings; historical screening results are unchanged." });
+    }
+
+    if (method === "GET" && path === "/api/admin/investment-evidence/purchase-quotes/audit") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const events = this.rows(
+        "SELECT id,quote_id AS quoteId,action,actor_type AS actorType,detail_json AS detailJson,created_at AS createdAt FROM investment_quote_audit ORDER BY created_at DESC,id DESC LIMIT 100"
+      ).map((row) => {
+        let detail = {};
+        try { detail = JSON.parse(row.detailJson); } catch { /* malformed legacy audit detail remains empty */ }
+        const { detailJson, ...event } = row;
+        return { ...event, detail };
+      });
+      return json({ events });
+    }
+
     if (method === "GET" && path === "/api/admin/investment-evidence/audit") {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       const limitValue = url.searchParams.get("limit");
