@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - repair/**
+      - feature/**
   pull_request:
     branches:
       - main
@@ -91,6 +92,12 @@ jobs:
 
       - name: Test CREAMMsoda116 investment eligibility policy
         run: node --test workers/agent-exchange/buying-policy.test.js
+
+      - name: Test administrator-attested investment evidence
+        run: node --test workers/agent-exchange/investment-evidence.test.js
+
+      - name: Test administrator-attested investment purchase quotes
+        run: node --test workers/agent-exchange/investment-purchase-quote.test.js
 
       - name: Test Agent Exchange A2A adapter
         run: node --test workers/agent-exchange/a2a.test.js

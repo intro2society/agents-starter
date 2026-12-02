@@ -6,6 +6,9 @@ import { createDiscoveryManifest } from "./discovery.js";
 import { createLandingPage } from "./landing.js";
 import { createAdminPage } from "./admin.js";
 import { analyzeCommissionEntry } from "./reconciliation.js";
+import { evaluatePurchaseInvestment } from "./buying-policy.js";
+import { mapAdminAttestedComparableEvidence, normalizeComparableEvidence } from "./investment-evidence.js";
+import { mapAdminAttestedPurchaseQuote, normalizePurchaseQuote, PURCHASE_COST_FIELDS } from "./investment-purchase-quote.js";
 import { assignBeneficiaryWithAudit, parseAuditTotals } from "./commission-audit.js";
 import { hasFederationSubmissionCapability, isFederationSubmissionRateLimited, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
@@ -25,6 +28,38 @@ const JSON_HEADERS = {
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+
+async function readBoundedAdminJson(request, maxBytes = 16384) {
+  const contentType = request.headers.get("content-type") || "";
+  if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
+    return { ok: false, status: 415, error: "Content-Type must be application/json." };
+  }
+  const reader = request.body?.getReader();
+  if (!reader) return { ok: false, status: 400, error: "A JSON request body is required." };
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return { ok: false, status: 413, error: "Request body is too large." };
+      }
+      chunks.push(part.value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
+  } catch {
+    return { ok: false, status: 400, error: "Expected a valid JSON request body." };
+  }
 }
 
 async function digest(value) {
@@ -135,6 +170,39 @@ export class AgentExchangeDirectory extends DurableObject {
         approved_at TEXT
       )`);
       sql.exec("CREATE INDEX IF NOT EXISTS federation_candidates_status_idx ON federation_candidates(status, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS investment_comparable_evidence (
+        id TEXT PRIMARY KEY, item_fingerprint TEXT NOT NULL, currency TEXT NOT NULL,
+        sale_price_minor INTEGER NOT NULL, sold_at TEXT NOT NULL, evidence_url TEXT NOT NULL,
+        source_name TEXT NOT NULL, source_record_id TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '',
+        verification_status TEXT NOT NULL CHECK (verification_status IN ('admin_attested','revoked')),
+        created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+        UNIQUE(item_fingerprint,currency,source_name,source_record_id)
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS investment_evidence_item_idx ON investment_comparable_evidence(item_fingerprint,currency,sold_at DESC)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS investment_evidence_audit (
+        id TEXT PRIMARY KEY, evidence_id TEXT NOT NULL, action TEXT NOT NULL,
+        actor_type TEXT NOT NULL, detail_json TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS investment_evidence_audit_created_idx ON investment_evidence_audit(created_at DESC)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS investment_purchase_quotes (
+        id TEXT PRIMARY KEY, item_fingerprint TEXT NOT NULL, currency TEXT NOT NULL,
+        purchase_price_minor INTEGER NOT NULL, additional_costs_json TEXT NOT NULL,
+        source_url TEXT NOT NULL, source_name TEXT NOT NULL, source_record_id TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '', verification_status TEXT NOT NULL CHECK (verification_status='admin_attested'),
+        status TEXT NOT NULL CHECK (status IN ('active','revoked','expired')),
+        expires_at TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS investment_purchase_quotes_item_idx ON investment_purchase_quotes(item_fingerprint,currency,status,expires_at)");
+      sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS investment_purchase_quote_active_unique ON investment_purchase_quotes(item_fingerprint,currency,source_name,source_record_id) WHERE status='active'");
+      sql.exec(`CREATE TABLE IF NOT EXISTS investment_quote_audit (
+        id TEXT PRIMARY KEY, quote_id TEXT NOT NULL, action TEXT NOT NULL,
+        actor_type TEXT NOT NULL, detail_json TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS investment_quote_audit_created_idx ON investment_quote_audit(created_at DESC)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS investment_screenings (
+        id TEXT PRIMARY KEY, proposal_json TEXT NOT NULL, result_json TEXT NOT NULL,
+        evidence_ids_json TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
 
 
     });
@@ -142,6 +210,59 @@ export class AgentExchangeDirectory extends DurableObject {
 
   rows(query, ...params) {
     return this.ctx.storage.sql.exec(query, ...params).toArray();
+  }
+
+  createInvestmentScreening(proposal, createdBy) {
+    if (!proposal || typeof proposal !== "object" || Array.isArray(proposal) || proposal.purpose !== "resale") {
+      throw new Error("A resale proposal is required. Reimbursement and speculative appreciation screening are not enabled.");
+    }
+    const purchaseQuoteId = typeof proposal.purchaseQuoteId === "string" ? proposal.purchaseQuoteId.trim() : "";
+    if (!purchaseQuoteId || purchaseQuoteId.length > 80) throw new Error("A server-stored purchaseQuoteId is required; agent-supplied acquisition prices and costs are not accepted.");
+    const now = new Date().toISOString();
+    const quoteRow = this.rows(
+      `SELECT id,item_fingerprint,currency,purchase_price_minor,additional_costs_json,source_url,
+        source_name,source_record_id,expires_at
+       FROM investment_purchase_quotes
+       WHERE id=? AND verification_status='admin_attested' AND status='active' AND expires_at>?`,
+      purchaseQuoteId, now
+    )[0];
+    if (!quoteRow) throw new Error("The administrator-attested purchase quote was not found, has been revoked, or has expired.");
+    const quote = mapAdminAttestedPurchaseQuote(quoteRow);
+    if (proposal.itemFingerprint !== undefined && proposal.itemFingerprint !== quote.itemFingerprint) {
+      throw new Error("The proposal item fingerprint does not match the administrator-attested purchase quote.");
+    }
+    const ids = Array.isArray(proposal.comparableSales) ? proposal.comparableSales.map((item) => item?.evidenceId) : [];
+    if (ids.length < 3 || ids.length > 20 || ids.some((id) => typeof id !== "string" || !id.trim()) || new Set(ids).size !== ids.length) {
+      throw new Error("Provide 3 to 20 distinct evidence IDs from the administrator-attested evidence store.");
+    }
+    const placeholders = ids.map(() => "?").join(",");
+    const rows = this.rows(
+      `SELECT id, item_fingerprint, currency, sale_price_minor, sold_at, evidence_url, source_name, source_record_id
+       FROM investment_comparable_evidence WHERE verification_status='admin_attested' AND id IN (${placeholders})`,
+      ...ids
+    );
+    const verifiedComparableSales = rows.map(mapAdminAttestedComparableEvidence);
+    const policyProposal = {
+      purpose: "resale",
+      currency: quote.currency,
+      itemFingerprint: quote.itemFingerprint,
+      purchasePriceMinor: quote.purchasePriceMinor,
+      ...Object.fromEntries(PURCHASE_COST_FIELDS.map((field) => [field, quote[field] ?? 0])),
+      expectedHoldingDays: proposal.expectedHoldingDays,
+      comparableSales: proposal.comparableSales
+    };
+    const result = evaluatePurchaseInvestment(policyProposal, { verifiedComparableSales });
+    const screeningId = safeId();
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO investment_screenings (id,proposal_json,result_json,evidence_ids_json,created_by,created_at) VALUES (?,?,?,?,?,?)",
+        screeningId, JSON.stringify({ purchaseQuoteId, proposal: policyProposal }), JSON.stringify(result), JSON.stringify(ids), createdBy, now
+      );
+    });
+    return {
+      screeningId, result, evidenceIds: ids,
+      purchaseQuote: { quoteId: quote.quoteId, verificationStatus: quote.verificationStatus, sourceName: quote.sourceName, sourceRecordId: quote.sourceRecordId, expiresAt: quote.expiresAt }
+    };
   }
 
   async authenticate(request) {
@@ -343,6 +464,243 @@ export class AgentExchangeDirectory extends DurableObject {
       this.ctx.storage.sql.exec("UPDATE federation_candidates SET status='rejected' WHERE id=? AND status='pending_review'", id);
       this.ctx.storage.sql.exec("UPDATE approvals SET status='rejected', decided_at=? WHERE kind='remote_agent_review' AND resource_id=? AND status='pending'", now, id);
       return json({ candidateId: id, status: "rejected", outboundDelivery: "disabled" });
+    }
+
+    if (path === "/api/admin/investment-evidence/comparables") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      if (method === "GET") {
+        const itemFingerprint = (url.searchParams.get("itemFingerprint") || "").trim();
+        if (!itemFingerprint || itemFingerprint.length > 200) return json({ error: "itemFingerprint is required and must be at most 200 characters." }, 400);
+        const limitValue = url.searchParams.get("limit");
+        const limit = limitValue === null ? 50 : Number(limitValue);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "limit must be an integer from 1 to 100." }, 400);
+        const records = this.rows(
+          `SELECT id, item_fingerprint, currency, sale_price_minor, sold_at, evidence_url,
+            source_name, source_record_id, notes, verification_status, created_by, created_at
+           FROM investment_comparable_evidence
+           WHERE item_fingerprint=? ORDER BY sold_at DESC LIMIT ?`,
+          itemFingerprint, limit
+        );
+        return json({ records: records.map((row) => ({
+          evidenceId: row.id, itemFingerprint: row.item_fingerprint, currency: row.currency,
+          salePriceMinor: row.sale_price_minor, soldAt: row.sold_at, evidenceUrl: row.evidence_url,
+          sourceName: row.source_name, sourceRecordId: row.source_record_id, notes: row.notes, verificationStatus: row.verification_status,
+          createdBy: row.created_by, createdAt: row.created_at
+        })) });
+      }
+      if (method === "POST") {
+        const parsed = await readBoundedAdminJson(request);
+        if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+        let evidence;
+        try { evidence = normalizeComparableEvidence(parsed.value); }
+        catch (error) { return json({ error: error.message }, 400); }
+        const now = new Date().toISOString();
+        const outcome = this.ctx.storage.transactionSync(() => {
+          const duplicate = this.rows(
+            `SELECT id FROM investment_comparable_evidence
+             WHERE item_fingerprint=? AND currency=? AND source_name=? AND source_record_id=? LIMIT 1`,
+            evidence.itemFingerprint, evidence.currency, evidence.sourceName, evidence.sourceRecordId
+          )[0];
+          if (duplicate) return { duplicateId: duplicate.id };
+          const id = safeId();
+          this.ctx.storage.sql.exec(
+            `INSERT INTO investment_comparable_evidence
+             (id,item_fingerprint,currency,sale_price_minor,sold_at,evidence_url,source_name,source_record_id,notes,verification_status,created_by,created_at)
+             VALUES (?,?,?,?,?,?,?,?,?, 'admin_attested','admin_token',?)`,
+            id, evidence.itemFingerprint, evidence.currency, evidence.salePriceMinor, evidence.soldAt,
+            evidence.evidenceUrl, evidence.sourceName, evidence.sourceRecordId, evidence.notes, now
+          );
+          this.ctx.storage.sql.exec(
+            "INSERT INTO investment_evidence_audit (id,evidence_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'created', 'admin_token', ?, ?)",
+            safeId(), id, JSON.stringify({ itemFingerprint: evidence.itemFingerprint, currency: evidence.currency, salePriceMinor: evidence.salePriceMinor, soldAt: evidence.soldAt, evidenceUrl: evidence.evidenceUrl, sourceName: evidence.sourceName, sourceRecordId: evidence.sourceRecordId }), now
+          );
+          return { evidenceId: id };
+        });
+        if (outcome.duplicateId) return json({ error: "This comparable-sale evidence record already exists.", evidenceId: outcome.duplicateId }, 409);
+        return json({
+          evidenceId: outcome.evidenceId, verificationStatus: "admin_attested",
+          message: "Stored as administrator-attested evidence. The server did not independently verify the external marketplace record."
+        }, 201);
+      }
+      return json({ error: "Method not allowed." }, 405);
+    }
+
+    if (method === "POST" && /^\/api\/admin\/investment-evidence\/comparables\/[^/]+\/revoke$/.test(path)) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[5];
+      const parsed = await readBoundedAdminJson(request);
+      if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+      const reason = typeof parsed.value?.reason === "string" ? parsed.value.reason.trim() : "";
+      if (reason.length < 10 || reason.length > 500) return json({ error: "A revocation reason of 10 to 500 characters is required." }, 400);
+      const now = new Date().toISOString();
+      const outcome = this.ctx.storage.transactionSync(() => {
+        const record = this.rows("SELECT id, verification_status FROM investment_comparable_evidence WHERE id=?", id)[0];
+        if (!record) return { notFound: true };
+        if (record.verification_status !== "admin_attested") return { alreadyRevoked: true };
+        this.ctx.storage.sql.exec(
+          "UPDATE investment_comparable_evidence SET verification_status='revoked' WHERE id=? AND verification_status='admin_attested'",
+          id
+        );
+        this.ctx.storage.sql.exec(
+          "INSERT INTO investment_evidence_audit (id,evidence_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'revoked', 'admin_token', ?, ?)",
+          safeId(), id, JSON.stringify({ reason }), now
+        );
+        return { revoked: true };
+      });
+      if (outcome.notFound) return json({ error: "Comparable-sale evidence record not found." }, 404);
+      if (outcome.alreadyRevoked) return json({ error: "Comparable-sale evidence has already been revoked." }, 409);
+      return json({
+        evidenceId: id, verificationStatus: "revoked",
+        historicalScreeningsUnaffected: true,
+        message: "The record is excluded from future screening. Prior screening results remain historical records."
+      });
+    }
+
+    if (path === "/api/admin/investment-evidence/purchase-quotes") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      if (method === "GET") {
+        const itemFingerprint = (url.searchParams.get("itemFingerprint") || "").trim();
+        if (!itemFingerprint || itemFingerprint.length > 200) return json({ error: "itemFingerprint is required and must be at most 200 characters." }, 400);
+        const rows = this.rows(
+          `SELECT id,item_fingerprint,currency,purchase_price_minor,additional_costs_json,source_url,
+            source_name,source_record_id,expires_at,status,created_at
+           FROM investment_purchase_quotes WHERE item_fingerprint=? ORDER BY created_at DESC LIMIT 100`,
+          itemFingerprint
+        );
+        return json({ quotes: rows.map((row) => ({
+          quoteId: row.id, itemFingerprint: row.item_fingerprint, currency: row.currency,
+          purchasePriceMinor: row.purchase_price_minor, additionalCosts: JSON.parse(row.additional_costs_json),
+          sourceUrl: row.source_url, sourceName: row.source_name, sourceRecordId: row.source_record_id,
+          expiresAt: row.expires_at, status: row.status, createdAt: row.created_at
+        })) });
+      }
+      if (method === "POST") {
+        const parsed = await readBoundedAdminJson(request);
+        if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+        let quote;
+        try { quote = normalizePurchaseQuote(parsed.value); }
+        catch (error) { return json({ error: error.message }, 400); }
+        const id = safeId();
+        const now = new Date().toISOString();
+        const outcome = this.ctx.storage.transactionSync(() => {
+          const expired = this.rows(
+            "SELECT id FROM investment_purchase_quotes WHERE item_fingerprint=? AND currency=? AND source_name=? AND source_record_id=? AND status='active' AND expires_at<=?",
+            quote.itemFingerprint, quote.currency, quote.sourceName, quote.sourceRecordId, now
+          );
+          for (const previous of expired) {
+            this.ctx.storage.sql.exec("UPDATE investment_purchase_quotes SET status='expired' WHERE id=? AND status='active'", previous.id);
+            this.ctx.storage.sql.exec(
+              "INSERT INTO investment_quote_audit (id,quote_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'expired', 'system', ?, ?)",
+              safeId(), previous.id, JSON.stringify({ reason: "The 24-hour quote validity window elapsed." }), now
+            );
+          }
+          const duplicate = this.rows(
+            "SELECT id FROM investment_purchase_quotes WHERE item_fingerprint=? AND currency=? AND source_name=? AND source_record_id=? AND status='active' LIMIT 1",
+            quote.itemFingerprint, quote.currency, quote.sourceName, quote.sourceRecordId
+          )[0];
+          if (duplicate) return { duplicateId: duplicate.id };
+          this.ctx.storage.sql.exec(
+            `INSERT INTO investment_purchase_quotes
+             (id,item_fingerprint,currency,purchase_price_minor,additional_costs_json,source_url,source_name,source_record_id,notes,verification_status,status,expires_at,created_by,created_at)
+             VALUES (?,?,?,?,?,?,?,?,?,'admin_attested','active',?,'admin_token',?)`,
+            id, quote.itemFingerprint, quote.currency, quote.purchasePriceMinor,
+            JSON.stringify(quote.additionalCosts), quote.sourceUrl, quote.sourceName,
+            quote.sourceRecordId, quote.notes, quote.expiresAt, now
+          );
+          this.ctx.storage.sql.exec(
+            "INSERT INTO investment_quote_audit (id,quote_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'created', 'admin_token', ?, ?)",
+            safeId(), id, JSON.stringify({ itemFingerprint: quote.itemFingerprint, currency: quote.currency, purchasePriceMinor: quote.purchasePriceMinor, landedCostMinor: quote.landedCostMinor, sourceUrl: quote.sourceUrl, sourceName: quote.sourceName, sourceRecordId: quote.sourceRecordId, expiresAt: quote.expiresAt }), now
+          );
+          return { quoteId: id };
+        });
+        if (outcome.duplicateId) return json({ error: "This purchase quote source record already exists.", quoteId: outcome.duplicateId }, 409);
+        return json({
+          quoteId: outcome.quoteId, verificationStatus: "admin_attested", expiresAt: quote.expiresAt,
+          landedCostMinor: quote.landedCostMinor,
+          message: "Stored as administrator-attested acquisition pricing. The Worker did not independently verify the external asking price or fees."
+        }, 201);
+      }
+      return json({ error: "Method not allowed." }, 405);
+    }
+
+    if (method === "POST" && /^\/api\/admin\/investment-evidence\/purchase-quotes\/[^/]+\/revoke$/.test(path)) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[5];
+      const parsed = await readBoundedAdminJson(request);
+      if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+      const reason = typeof parsed.value?.reason === "string" ? parsed.value.reason.trim() : "";
+      if (reason.length < 10 || reason.length > 500) return json({ error: "A revocation reason of 10 to 500 characters is required." }, 400);
+      const now = new Date().toISOString();
+      const outcome = this.ctx.storage.transactionSync(() => {
+        const quote = this.rows("SELECT id,status FROM investment_purchase_quotes WHERE id=?", id)[0];
+        if (!quote) return { notFound: true };
+        if (quote.status !== "active") return { notActive: true, status: quote.status };
+        this.ctx.storage.sql.exec("UPDATE investment_purchase_quotes SET status='revoked' WHERE id=? AND status='active'", id);
+        this.ctx.storage.sql.exec(
+          "INSERT INTO investment_quote_audit (id,quote_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'revoked', 'admin_token', ?, ?)",
+          safeId(), id, JSON.stringify({ reason }), now
+        );
+        return { revoked: true };
+      });
+      if (outcome.notFound) return json({ error: "Purchase quote not found." }, 404);
+      if (outcome.notActive) return json({ error: `Purchase quote is not active (status: ${outcome.status}).` }, 409);
+      return json({ quoteId: id, status: "revoked", message: "The quote is excluded from future screenings; historical screening results are unchanged." });
+    }
+
+    if (method === "GET" && path === "/api/admin/investment-evidence/purchase-quotes/audit") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const events = this.rows(
+        "SELECT id,quote_id AS quoteId,action,actor_type AS actorType,detail_json AS detailJson,created_at AS createdAt FROM investment_quote_audit ORDER BY created_at DESC,id DESC LIMIT 100"
+      ).map((row) => {
+        let detail = {};
+        try { detail = JSON.parse(row.detailJson); } catch { /* malformed legacy audit detail remains empty */ }
+        const { detailJson, ...event } = row;
+        return { ...event, detail };
+      });
+      return json({ events });
+    }
+
+    if (method === "GET" && path === "/api/admin/investment-evidence/audit") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const limitValue = url.searchParams.get("limit");
+      const limit = limitValue === null ? 50 : Number(limitValue);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "limit must be an integer from 1 to 100." }, 400);
+      const events = this.rows(
+        `SELECT id, evidence_id AS evidenceId, action, actor_type AS actorType,
+          detail_json AS detailJson, created_at AS createdAt
+         FROM investment_evidence_audit ORDER BY created_at DESC, id DESC LIMIT ?`,
+        limit
+      ).map((row) => {
+        let detail = {};
+        try { detail = JSON.parse(row.detailJson); } catch { /* retain an empty detail object for malformed legacy rows */ }
+        const { detailJson, ...event } = row;
+        return { ...event, detail };
+      });
+      return json({ events });
+    }
+
+    if (method === "POST" && path === "/api/admin/investment-screen") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const parsed = await readBoundedAdminJson(request);
+      if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+      try {
+        const screening = this.createInvestmentScreening(parsed.value?.proposal, "admin_token");
+        return json({
+          ...screening, execution: "disabled",
+          message: "This is an administrator-requested eligibility assessment only. It does not authorize a purchase, initiate payment, or create reimbursement rights."
+        });
+      } catch (error) { return json({ error: error.message }, 400); }
+    }
+
+    if (method === "GET" && path === "/api/admin/investment-screenings") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const rows = this.rows(
+        "SELECT id, result_json, evidence_ids_json, created_at FROM investment_screenings ORDER BY created_at DESC LIMIT 100"
+      );
+      return json({ screenings: rows.map((row) => ({
+        screeningId: row.id, result: JSON.parse(row.result_json),
+        evidenceIds: JSON.parse(row.evidence_ids_json), createdAt: row.created_at
+      })) });
     }
 
     if (method === "GET" && path === "/api/admin/platform-fee") {
@@ -560,6 +918,22 @@ export class AgentExchangeDirectory extends DurableObject {
 
     const agent = await this.authenticate(request);
 
+    if (method === "POST" && path === "/api/investment/screen") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent credential is required." }, 401);
+      if (agent.name !== "CREAMMsoda116" || !this.hasCapability(agent, "investment:screen")) {
+        return json({ error: "Investment screening is not enabled for this agent." }, 403);
+      }
+      const parsed = await readBoundedAdminJson(request);
+      if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+      try {
+        const screening = this.createInvestmentScreening(parsed.value?.proposal, agent.id);
+        return json({
+          ...screening, execution: "disabled",
+          message: "This agent-scoped screening result is not a purchase authorization. No order, payment, or external contact was initiated."
+        });
+      } catch (error) { return json({ error: error.message }, 400); }
+    }
+
     if (method === "POST" && path === "/api/agents/credentials/rotate") {
       if (!agent || agent.status !== "active") return json({ error: "An active agent credential is required." }, 401);
       const current = this.rows("SELECT id, scopes_json FROM agent_credentials WHERE id=? AND agent_id=? AND revoked_at IS NULL", agent.credentialId, agent.id)[0];
@@ -621,11 +995,83 @@ export class AgentExchangeDirectory extends DurableObject {
     if (method === "POST" && path.startsWith("/api/admin/agents/") && path.endsWith("/approve")) {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       const id = path.split("/")[4];
-      const result = this.ctx.storage.sql.exec(
-        "UPDATE agents SET status='active', approved_at=? WHERE id=? AND status='pending'",
-        new Date().toISOString(), id
-      );
-      return json({ approved: result.rowsWritten === 1, agentId: id });
+      const outcome = this.ctx.storage.transactionSync(() => {
+        const current = this.rows("SELECT id,status FROM agents WHERE id=?", id)[0];
+        if (!current) return { approved: false, status: "not_found" };
+        if (current.status === "active") return { approved: true, status: "active", alreadyActive: true };
+        if (current.status !== "pending") return { approved: false, status: current.status };
+        this.ctx.storage.sql.exec(
+          "UPDATE agents SET status='active', approved_at=? WHERE id=? AND status='pending'",
+          new Date().toISOString(), id
+        );
+        const updated = this.rows("SELECT id,status FROM agents WHERE id=?", id)[0];
+        return { approved: updated?.status === "active", status: updated?.status ?? "not_found" };
+      });
+      return json({ ...outcome, agentId: id }, outcome.status === "not_found" ? 404 : 200);
+    }
+
+    if (method === "POST" && /^\/api\/admin\/agents\/[^/]+\/investment-screening$/.test(path)) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[4];
+      const parsed = await readBoundedAdminJson(request);
+      if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+      if (parsed.value?.confirmation !== `ENABLE INVESTMENT SCREENING FOR CREAMMsoda116 ${id}`) {
+        return json({ error: `Explicit typed confirmation is required: ENABLE INVESTMENT SCREENING FOR CREAMMsoda116 ${id}.` }, 400);
+      }
+      const target = this.rows("SELECT id,name,status FROM agents WHERE id=?", id)[0];
+      if (!target) return json({ error: "Agent not found." }, 404);
+      if (target.name !== "CREAMMsoda116") return json({ error: "This capability can only be granted to the designated CREAMMsoda116 agent." }, 403);
+      if (target.status !== "active") return json({ error: "The designated agent must be active before investment screening can be enabled." }, 409);
+      const credentials = this.rows("SELECT id,scopes_json FROM agent_credentials WHERE agent_id=? AND revoked_at IS NULL", id);
+      if (!credentials.length) return json({ error: "No active agent credentials were found." }, 409);
+      const now = new Date().toISOString();
+      const updatedCount = this.ctx.storage.transactionSync(() => {
+        let updated = 0;
+        for (const credential of credentials) {
+          let scopes;
+          try { scopes = JSON.parse(credential.scopes_json); } catch { throw new Error("An active credential has invalid capability metadata; no changes were made."); }
+          if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) throw new Error("An active credential has invalid capability metadata; no changes were made.");
+          if (scopes.includes("investment:screen")) continue;
+          scopes.push("investment:screen");
+          const result = this.ctx.storage.sql.exec("UPDATE agent_credentials SET scopes_json=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", JSON.stringify(scopes), credential.id, id);
+          if (result.rowsWritten !== 1) throw new Error("Credential changed concurrently; no capability changes were committed.");
+          this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'investment_screening_enabled',?)", safeId(), id, credential.id, now);
+          updated++;
+        }
+        return updated;
+      });
+      return json({ agentId: id, agentName: target.name, capability: "investment:screen", credentialsUpdated: updatedCount, purchaseExecution: "disabled" });
+    }
+
+    if (method === "POST" && /^\/api\/admin\/agents\/[^/]+\/investment-screening\/revoke$/.test(path)) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[4];
+      const parsed = await readBoundedAdminJson(request);
+      if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+      if (parsed.value?.confirmation !== `REVOKE INVESTMENT SCREENING FOR CREAMMsoda116 ${id}`) {
+        return json({ error: `Explicit typed confirmation is required: REVOKE INVESTMENT SCREENING FOR CREAMMsoda116 ${id}.` }, 400);
+      }
+      const target = this.rows("SELECT id,name FROM agents WHERE id=?", id)[0];
+      if (!target) return json({ error: "Agent not found." }, 404);
+      if (target.name !== "CREAMMsoda116") return json({ error: "This capability can only be revoked for the designated CREAMMsoda116 agent." }, 403);
+      const credentials = this.rows("SELECT id,scopes_json FROM agent_credentials WHERE agent_id=? AND revoked_at IS NULL", id);
+      const now = new Date().toISOString();
+      const updatedCount = this.ctx.storage.transactionSync(() => {
+        let updated = 0;
+        for (const credential of credentials) {
+          let scopes;
+          try { scopes = JSON.parse(credential.scopes_json); } catch { throw new Error("An active credential has invalid capability metadata; no changes were made."); }
+          if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) throw new Error("An active credential has invalid capability metadata; no changes were made.");
+          if (!scopes.includes("investment:screen")) continue;
+          const nextScopes = scopes.filter((scope) => scope !== "investment:screen");
+          const result = this.ctx.storage.sql.exec("UPDATE agent_credentials SET scopes_json=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", JSON.stringify(nextScopes), credential.id, id);
+          if (result.rowsWritten !== 1) throw new Error("Credential changed concurrently; no capability changes were committed.");
+          this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'investment_screening_revoked',?)", safeId(), id, credential.id, now);
+          updated++;
+        }
+        return updated;
+      });
+      return json({ agentId: id, agentName: target.name, capability: "investment:screen", credentialsUpdated: updatedCount, status: "revoked", purchaseExecution: "disabled" });
     }
 
     if (method === "POST" && path === "/api/listings") {
