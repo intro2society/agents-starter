@@ -1,9 +1,35 @@
-const endpoint = "https://scraper.theintro2society.org/api/research";
+const base = "https://scraper.theintro2society.org";
 const controller = new AbortController();
 const timeout = setTimeout(() => controller.abort(), 45_000);
 
+async function getJson(path) {
+  const response = await fetch(base + path, {
+    headers: { Accept: "application/json" },
+    signal: controller.signal
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload) {
+    throw new Error(path + " returned HTTP " + response.status);
+  }
+  return payload;
+}
+
 try {
-  const response = await fetch(endpoint, {
+  const health = await getJson("/health");
+  if (health.ok !== true || health.webResearchRpc !== true || health.states !== 50) {
+    throw new Error("Probate health check did not confirm the research RPC and 50-state directory");
+  }
+
+  const states = await getJson("/api/states");
+  if (!Array.isArray(states) || states.length !== 50) {
+    throw new Error("State directory did not return exactly 50 entries");
+  }
+  const newYork = states.find((state) => state.code === "NY");
+  if (!newYork || !String(newYork.officialCourt).includes("nycourts.gov")) {
+    throw new Error("New York official court starting point was missing or unexpected");
+  }
+
+  const response = await fetch(base + "/api/research", {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     signal: controller.signal,
@@ -39,7 +65,11 @@ try {
 
   console.log(JSON.stringify({
     result: "PASS",
-    endpointStatus: response.status,
+    health: "healthy",
+    researchRpc: "healthy",
+    stateCount: states.length,
+    newYorkCourtHost: new URL(newYork.officialCourt).hostname,
+    researchStatus: response.status,
     sourceCount: validSources.length,
     sourceHosts: [...new Set(validSources.map((source) => new URL(source.url).hostname))],
     researchedAt: payload.researchedAt ?? null
