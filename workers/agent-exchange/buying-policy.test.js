@@ -160,3 +160,16 @@ test("rejects verified comparable evidence for a different item or currency", ()
     purchasePriceMinor: 8000, expectedHoldingDays: 30, comparableSales
   }, { now, verifiedComparableSales: wrongItem }), /matching server-verified record/);
 });
+
+
+test("rejects duplicate comparable evidence IDs rather than counting them as independent sales", () => {
+  assert.throws(() => evaluatePurchaseInvestment({
+    purpose: "resale", currency: "USD", itemFingerprint,
+    purchasePriceMinor: 8000, expectedHoldingDays: 30,
+    comparableSales: [
+      { evidenceId: "sale-1" },
+      { evidenceId: "sale-1" },
+      { evidenceId: "sale-2" }
+    ]
+  }, { now, verifiedComparableSales }), /distinct verified comparable sales/);
+});
