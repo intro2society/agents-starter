@@ -47,3 +47,15 @@ export async function readJsonBody(request, maxBytes) {
     return { ok: false, status: 400, error: "Invalid JSON." };
   }
 }
+
+/**
+ * These legacy demo routes expose workflow creation, status, and approval-event
+ * submission without an identity check. Keep them closed until an Access-JWT
+ * authorization path is implemented for the intended operators.
+ */
+export function isLegacyWorkflowRoute(pathname) {
+  return pathname === "/api/workflow/start" ||
+    pathname.startsWith("/api/workflow/status/") ||
+    pathname.startsWith("/api/workflow/event/") ||
+    pathname === "/ws";
+}
