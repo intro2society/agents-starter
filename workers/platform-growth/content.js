@@ -1,4 +1,4 @@
-const UNSUPPORTED_CLAIMS = /\b(guaranteed (income|returns|profits)|risk[- ]free|instant payouts?|earn money fast|passive income|zero risk|guaranteed profit)\b/i;
+const UNSUPPORTED_CLAIMS = /\b(guaranteed (income|returns|profits)|risk[- ]free|instant payouts?|earn money fast|passive income|zero risk|guaranteed profit|escrow|wallet|payment settlement|instant payment|payouts?|trusted by|market leader|active users|transaction volume|our platform|we provide|we offer)\b/i;
 
 export function slugify(value) {
   return String(value || "")
@@ -31,7 +31,7 @@ export function validateCampaign(input) {
   if (metaDescription.length < 40 || metaDescription.length > 180) return { ok: false, reason: "Meta description length is invalid." };
   if (bodyMarkdown.length < 500 || bodyMarkdown.length > 9000) return { ok: false, reason: "Campaign article length is invalid." };
   if (!slug) return { ok: false, reason: "Campaign slug is empty." };
-  if (UNSUPPORTED_CLAIMS.test(allText) || /\\d/.test(allText)) return { ok: false, reason: "Campaign contains an unsupported platform/financial claim or unverified numeric assertion." };
+  if (UNSUPPORTED_CLAIMS.test(allText) || /\d/.test(allText)) return { ok: false, reason: "Campaign contains an unsupported platform/financial claim or unverified numeric assertion." };
   if (/https?:\/\/(?!theintro2society\.org)/i.test(allText)) return { ok: false, reason: "Campaign contains an unverified external link." };
   return { ok: true, campaign: { title, slug, excerpt, metaDescription, bodyMarkdown } };
 }
