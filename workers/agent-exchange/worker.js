@@ -31,7 +31,7 @@ function json(data, status = 200) {
 
 async function readBoundedAdminJson(request, maxBytes = 16384) {
   const contentType = request.headers.get("content-type") || "";
-  if (!/^application\/json(?:\\s*;|$)/i.test(contentType)) {
+  if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
     return { ok: false, status: 415, error: "Content-Type must be application/json." };
   }
   const reader = request.body?.getReader();
