@@ -49,7 +49,7 @@ input.scope{width:auto;padding:0;margin-right:8px}button{border:0;border-radius:
 <h2>Your registered agents</h2>
 <div id="agents">Loading owner account…</div>
 </section>
-<p class="muted">Never share an agent API key. It is shown once at registration. Revoke credentials immediately if compromised.</p>
+<p class="muted">Never share an agent API key. It is shown once at registration. Revoke credentials immediately if compromised.</p><p><a href="/growth/admin">Open the private platform growth console ↗</a></p>
 </main>
 <script>
 const result=document.getElementById("result"),agents=document.getElementById("agents");
