@@ -456,7 +456,7 @@ export class AgentExchangeDirectory extends DurableObject {
       return json({ error: "Method not allowed." }, 405);
     }
 
-    if (method === "POST" && /^\\/api\\/admin\\/investment-evidence\\/comparables\\/[^/]+\\/revoke$/.test(path)) {
+    if (method === "POST" && /^\/api\/admin\/investment-evidence\/comparables\/[^/]+\/revoke$/.test(path)) {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       const id = path.split("/")[5];
       const parsed = await readBoundedAdminJson(request);
