@@ -19,7 +19,12 @@ import {
 } from "./memoryWorker";
 import { addMem0Memory, searchMem0Memory } from "./mem0Memory";
 import { fetchProbateDirectory } from "./probateDirectory";
-import { crawlRenderedWebsite, createBrowserResearchTools, type BrowserBinding } from "./webResearch";
+import {
+  crawlRenderedWebsite,
+  createBrowserResearchTools,
+  isPublicHttpsUrl,
+  type BrowserBinding
+} from "./webResearch";
 import { handleWebResearchApi, performWebResearch } from "./webResearchApi";
 import { CHIEF_OF_STAFF_SYSTEM_PROMPT } from "./chiefOfStaff";
 import { handleChiefOfStaffApiRequest } from "./chiefOfStaffApi";
@@ -243,32 +248,8 @@ function createResearchTools(env: Env) {
         "Read the text of a public HTTPS webpage. Use this to verify facts found in search results. Does not access login-protected or paywalled content.",
       inputSchema: z.object({ url: z.string().url() }),
       execute: async ({ url }) => {
-        let target: URL;
-        try {
-          target = new URL(url);
-        } catch {
-          return "Invalid URL.";
-        }
-        const host = target.hostname.toLowerCase();
-        if (
-          target.protocol !== "https:" ||
-          target.username ||
-          target.password ||
-          target.port ||
-          host === "localhost" ||
-          host.endsWith(".localhost") ||
-          host.endsWith(".local") ||
-          host.endsWith(".internal") ||
-          /^127\./.test(host) ||
-          /^10\./.test(host) ||
-          /^192\.168\./.test(host) ||
-          /^169\.254\./.test(host) ||
-          /^172\.(1[6-9]|2[0-9]|3[01])\./.test(host) ||
-          host === "::1" ||
-          host === "[::1]" ||
-          /^\[?fe80:/i.test(host) ||
-          /^\[?(?:fc|fd)[0-9a-f:]*\]?$/i.test(host)
-        ) {
+        const target = isPublicHttpsUrl(url);
+        if (!target) {
           return "Only public HTTPS webpages can be read.";
         }
 

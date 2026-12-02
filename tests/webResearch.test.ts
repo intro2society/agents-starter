@@ -27,6 +27,34 @@ test("rejects local and private network targets", () => {
   }
 });
 
+test("rejects trailing-dot variants of local and internal hostnames", () => {
+  for (const url of [
+    "https://localhost./",
+    "https://api.localhost./",
+    "https://printer.local./",
+    "https://service.internal./",
+    "https://metadata.google.internal./",
+    "https://localhost../"
+  ]) {
+    assert.equal(isPublicHttpsUrl(url), null, url);
+  }
+  assert.equal(isPublicHttpsUrl("https://example.com./")?.hostname, "example.com.");
+});
+
+test("rejects public IP literals, alternate numeric IPv4 forms, and cloud metadata hosts", () => {
+  for (const url of [
+    "https://8.8.8.8/",
+    "https://2130706433/",
+    "https://0x7f000001/",
+    "https://0177.0.0.1/",
+    "https://127.1/",
+    "https://[2606:4700:4700::1111]/",
+    "https://metadata.google.internal/"
+  ]) {
+    assert.equal(isPublicHttpsUrl(url), null, url);
+  }
+});
+
 test("reads Markdown from the Cloudflare Browser Run binding", async () => {
   const calls: string[] = [];
   const browser = {
