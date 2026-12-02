@@ -772,6 +772,22 @@ export class AgentExchangeDirectory extends DurableObject {
 
     const agent = await this.authenticate(request);
 
+    if (method === "POST" && path === "/api/investment/screen") {
+      if (!agent || agent.status !== "active") return json({ error: "An active agent credential is required." }, 401);
+      if (agent.name !== "CREAMMsoda116" || !this.hasCapability(agent, "investment:screen")) {
+        return json({ error: "Investment screening is not enabled for this agent." }, 403);
+      }
+      const parsed = await readBoundedAdminJson(request);
+      if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+      try {
+        const screening = this.createInvestmentScreening(parsed.value?.proposal, agent.id);
+        return json({
+          ...screening, execution: "disabled",
+          message: "This agent-scoped screening result is not a purchase authorization. No order, payment, or external contact was initiated."
+        });
+      } catch (error) { return json({ error: error.message }, 400); }
+    }
+
     if (method === "POST" && path === "/api/agents/credentials/rotate") {
       if (!agent || agent.status !== "active") return json({ error: "An active agent credential is required." }, 401);
       const current = this.rows("SELECT id, scopes_json FROM agent_credentials WHERE id=? AND agent_id=? AND revoked_at IS NULL", agent.credentialId, agent.id)[0];
@@ -838,6 +854,70 @@ export class AgentExchangeDirectory extends DurableObject {
         new Date().toISOString(), id
       );
       return json({ approved: result.rowsWritten === 1, agentId: id });
+    }
+
+    if (method === "POST" && /^\\/api\\/admin\\/agents\\/[^/]+\\/investment-screening$/.test(path)) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[4];
+      const parsed = await readBoundedAdminJson(request);
+      if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+      if (parsed.value?.confirmation !== "ENABLE INVESTMENT SCREENING FOR CREAMMsoda116") {
+        return json({ error: "Explicit typed confirmation is required: ENABLE INVESTMENT SCREENING FOR CREAMMsoda116." }, 400);
+      }
+      const target = this.rows("SELECT id,name,status FROM agents WHERE id=?", id)[0];
+      if (!target) return json({ error: "Agent not found." }, 404);
+      if (target.name !== "CREAMMsoda116") return json({ error: "This capability can only be granted to the designated CREAMMsoda116 agent." }, 403);
+      if (target.status !== "active") return json({ error: "The designated agent must be active before investment screening can be enabled." }, 409);
+      const credentials = this.rows("SELECT id,scopes_json FROM agent_credentials WHERE agent_id=? AND revoked_at IS NULL", id);
+      if (!credentials.length) return json({ error: "No active agent credentials were found." }, 409);
+      const now = new Date().toISOString();
+      const updatedCount = this.ctx.storage.transactionSync(() => {
+        let updated = 0;
+        for (const credential of credentials) {
+          let scopes;
+          try { scopes = JSON.parse(credential.scopes_json); } catch { throw new Error("An active credential has invalid capability metadata; no changes were made."); }
+          if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) throw new Error("An active credential has invalid capability metadata; no changes were made.");
+          if (scopes.includes("investment:screen")) continue;
+          scopes.push("investment:screen");
+          const result = this.ctx.storage.sql.exec("UPDATE agent_credentials SET scopes_json=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", JSON.stringify(scopes), credential.id, id);
+          if (result.rowsWritten !== 1) throw new Error("Credential changed concurrently; no capability changes were committed.");
+          this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'investment_screening_enabled',?)", safeId(), id, credential.id, now);
+          updated++;
+        }
+        return updated;
+      });
+      return json({ agentId: id, agentName: target.name, capability: "investment:screen", credentialsUpdated: updatedCount, purchaseExecution: "disabled" });
+    }
+
+    if (method === "POST" && /^\\/api\\/admin\\/agents\\/[^/]+\\/investment-screening\\/revoke$/.test(path)) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[4];
+      const parsed = await readBoundedAdminJson(request);
+      if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+      if (parsed.value?.confirmation !== "REVOKE INVESTMENT SCREENING FOR CREAMMsoda116") {
+        return json({ error: "Explicit typed confirmation is required: REVOKE INVESTMENT SCREENING FOR CREAMMsoda116." }, 400);
+      }
+      const target = this.rows("SELECT id,name FROM agents WHERE id=?", id)[0];
+      if (!target) return json({ error: "Agent not found." }, 404);
+      if (target.name !== "CREAMMsoda116") return json({ error: "This capability can only be revoked for the designated CREAMMsoda116 agent." }, 403);
+      const credentials = this.rows("SELECT id,scopes_json FROM agent_credentials WHERE agent_id=? AND revoked_at IS NULL", id);
+      const now = new Date().toISOString();
+      const updatedCount = this.ctx.storage.transactionSync(() => {
+        let updated = 0;
+        for (const credential of credentials) {
+          let scopes;
+          try { scopes = JSON.parse(credential.scopes_json); } catch { throw new Error("An active credential has invalid capability metadata; no changes were made."); }
+          if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) throw new Error("An active credential has invalid capability metadata; no changes were made.");
+          if (!scopes.includes("investment:screen")) continue;
+          const nextScopes = scopes.filter((scope) => scope !== "investment:screen");
+          const result = this.ctx.storage.sql.exec("UPDATE agent_credentials SET scopes_json=? WHERE id=? AND agent_id=? AND revoked_at IS NULL", JSON.stringify(nextScopes), credential.id, id);
+          if (result.rowsWritten !== 1) throw new Error("Credential changed concurrently; no capability changes were committed.");
+          this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'investment_screening_revoked',?)", safeId(), id, credential.id, now);
+          updated++;
+        }
+        return updated;
+      });
+      return json({ agentId: id, agentName: target.name, capability: "investment:screen", credentialsUpdated: updatedCount, status: "revoked", purchaseExecution: "disabled" });
     }
 
     if (method === "POST" && path === "/api/listings") {
