@@ -232,7 +232,7 @@ export default {
       if (request.method === "GET" && path === "/admin/summary") return json({ owner: owner.email, ...(await state.summary()) });
       if (request.method === "GET" && path === "/admin/products") return json({ products: await state.listProductDrafts() });
       if (request.method === "POST" && path === "/admin/run") return json(await state.generateCycle({ force: true }));
-      const match = path.match(/^\\/admin\\/products\\/([a-f0-9-]+)\\/(approve|reject)$/i);
+      const match = path.match(new RegExp("^/admin/products/([a-f0-9-]+)/(approve|reject)$", "i"));
       if (request.method === "POST" && match) {
         if (match[2] === "approve") {
           let approval;
