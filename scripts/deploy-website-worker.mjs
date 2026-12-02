@@ -93,6 +93,7 @@ const metadata = {
 
 const source = await readFile("recovered-production-workers/intro2society/worker.js", "utf8");
 const imagePromptModule = await readFile("recovered-production-workers/intro2society/imagePrompt.js", "utf8");
+const requestGuardsModule = await readFile("recovered-production-workers/intro2society/requestGuards.js", "utf8");
 if (!source.includes('from "./imagePrompt.js"')) {
   throw new Error("Website Worker does not import the reviewed bounded image prompt helper.");
 }
@@ -104,6 +105,10 @@ const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 form.append("worker.js", new Blob([source], { type: "application/javascript+module" }), "worker.js");
 form.append("imagePrompt.js", new Blob([imagePromptModule], { type: "application/javascript+module" }), "imagePrompt.js");
+if (!source.includes('from "./requestGuards.js"')) {
+  throw new Error("Website Worker does not import the reviewed request guard helper.");
+}
+form.append("requestGuards.js", new Blob([requestGuardsModule], { type: "application/javascript+module" }), "requestGuards.js");
 
 await api(`/workers/scripts/${scriptName}`, { method: "PUT", body: form });
 
