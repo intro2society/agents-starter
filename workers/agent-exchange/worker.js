@@ -196,6 +196,33 @@ export class AgentExchangeDirectory extends DurableObject {
     return this.ctx.storage.sql.exec(query, ...params).toArray();
   }
 
+  createInvestmentScreening(proposal, createdBy) {
+    if (!proposal || typeof proposal !== "object" || Array.isArray(proposal) || proposal.purpose !== "resale") {
+      throw new Error("A resale proposal is required. Reimbursement and speculative appreciation screening are not enabled.");
+    }
+    const ids = Array.isArray(proposal.comparableSales) ? proposal.comparableSales.map((item) => item?.evidenceId) : [];
+    if (ids.length < 3 || ids.length > 20 || ids.some((id) => typeof id !== "string" || !id.trim()) || new Set(ids).size !== ids.length) {
+      throw new Error("Provide 3 to 20 distinct evidence IDs from the administrator-attested evidence store.");
+    }
+    const placeholders = ids.map(() => "?").join(",");
+    const rows = this.rows(
+      `SELECT id, item_fingerprint, currency, sale_price_minor, sold_at, evidence_url, source_name, source_record_id
+       FROM investment_comparable_evidence WHERE verification_status='admin_attested' AND id IN (${placeholders})`,
+      ...ids
+    );
+    const verifiedComparableSales = rows.map(mapAdminAttestedComparableEvidence);
+    const result = evaluatePurchaseInvestment(proposal, { verifiedComparableSales });
+    const screeningId = safeId();
+    const now = new Date().toISOString();
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO investment_screenings (id,proposal_json,result_json,evidence_ids_json,created_by,created_at) VALUES (?,?,?,?,?,?)",
+        screeningId, JSON.stringify(proposal), JSON.stringify(result), JSON.stringify(ids), createdBy, now
+      );
+    });
+    return { screeningId, result, evidenceIds: ids };
+  }
+
   async authenticate(request) {
     const token = bearerToken(request);
     if (!token) return null;
@@ -510,35 +537,13 @@ export class AgentExchangeDirectory extends DurableObject {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       const parsed = await readBoundedAdminJson(request);
       if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
-      const proposal = parsed.value?.proposal;
-      if (!proposal || typeof proposal !== "object" || Array.isArray(proposal) || proposal.purpose !== "resale") {
-        return json({ error: "A resale proposal is required. Reimbursement and speculative appreciation screening are not enabled." }, 400);
-      }
-      const ids = Array.isArray(proposal.comparableSales) ? proposal.comparableSales.map((item) => item?.evidenceId) : [];
-      if (ids.length < 3 || ids.length > 20 || ids.some((id) => typeof id !== "string" || !id.trim()) || new Set(ids).size !== ids.length) {
-        return json({ error: "Provide 3 to 20 distinct evidence IDs from the administrator-attested evidence store." }, 400);
-      }
-      const placeholders = ids.map(() => "?").join(",");
-      const rows = this.rows(
-        `SELECT id, item_fingerprint, currency, sale_price_minor, sold_at, evidence_url, source_name, source_record_id
-         FROM investment_comparable_evidence WHERE verification_status='admin_attested' AND id IN (${placeholders})`,
-        ...ids
-      );
-      const verifiedComparableSales = rows.map(mapAdminAttestedComparableEvidence);
-      let result;
-      try { result = evaluatePurchaseInvestment(proposal, { verifiedComparableSales }); }
-      catch (error) { return json({ error: error.message }, 400); }
-      const screeningId = safeId();
-      const now = new Date().toISOString();
-      this.ctx.storage.sql.exec(
-        "INSERT INTO investment_screenings (id,proposal_json,result_json,evidence_ids_json,created_by,created_at) VALUES (?,?,?,?, 'admin_token', ?)",
-        screeningId, JSON.stringify(proposal), JSON.stringify(result), JSON.stringify(ids), now
-      );
-      return json({
-        screeningId, result,
-        execution: "disabled",
-        message: "This is an administrator-requested eligibility assessment only. It does not register an agent, authorize a purchase, initiate payment, or create reimbursement rights."
-      });
+      try {
+        const screening = this.createInvestmentScreening(parsed.value?.proposal, "admin_token");
+        return json({
+          ...screening, execution: "disabled",
+          message: "This is an administrator-requested eligibility assessment only. It does not authorize a purchase, initiate payment, or create reimbursement rights."
+        });
+      } catch (error) { return json({ error: error.message }, 400); }
     }
 
     if (method === "GET" && path === "/api/admin/investment-screenings") {
