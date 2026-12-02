@@ -13,7 +13,7 @@ export function normalizeComparableEvidence(input, now = Date.now()) {
   if (!Number.isSafeInteger(input.salePriceMinor) || input.salePriceMinor < 1 || input.salePriceMinor > 100_000_000) {
     throw new Error("salePriceMinor must be a positive safe integer no greater than 100000000.");
   }
-  if (typeof input.soldAt !== "string" || !/^\d{4}-\\d{2}-\\d{2}T/.test(input.soldAt)) {
+  if (typeof input.soldAt !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(input.soldAt)) {
     throw new Error("soldAt must be an ISO-8601 timestamp.");
   }
   const soldAtMs = Date.parse(input.soldAt);
