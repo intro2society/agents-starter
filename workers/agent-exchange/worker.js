@@ -6,6 +6,8 @@ import { createDiscoveryManifest } from "./discovery.js";
 import { createLandingPage } from "./landing.js";
 import { createAdminPage } from "./admin.js";
 import { analyzeCommissionEntry } from "./reconciliation.js";
+import { evaluatePurchaseInvestment } from "./buying-policy.js";
+import { mapAdminAttestedComparableEvidence, normalizeComparableEvidence } from "./investment-evidence.js";
 import { assignBeneficiaryWithAudit, parseAuditTotals } from "./commission-audit.js";
 import { hasFederationSubmissionCapability, isFederationSubmissionRateLimited, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
@@ -25,6 +27,38 @@ const JSON_HEADERS = {
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+
+async function readBoundedAdminJson(request, maxBytes = 16384) {
+  const contentType = request.headers.get("content-type") || "";
+  if (!/^application\\/json(?:\\s*;|$)/i.test(contentType)) {
+    return { ok: false, status: 415, error: "Content-Type must be application/json." };
+  }
+  const reader = request.body?.getReader();
+  if (!reader) return { ok: false, status: 400, error: "A JSON request body is required." };
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return { ok: false, status: 413, error: "Request body is too large." };
+      }
+      chunks.push(part.value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
+  } catch {
+    return { ok: false, status: 400, error: "Expected a valid JSON request body." };
+  }
 }
 
 async function digest(value) {
@@ -135,6 +169,24 @@ export class AgentExchangeDirectory extends DurableObject {
         approved_at TEXT
       )`);
       sql.exec("CREATE INDEX IF NOT EXISTS federation_candidates_status_idx ON federation_candidates(status, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS investment_comparable_evidence (
+        id TEXT PRIMARY KEY, item_fingerprint TEXT NOT NULL, currency TEXT NOT NULL,
+        sale_price_minor INTEGER NOT NULL, sold_at TEXT NOT NULL, evidence_url TEXT NOT NULL,
+        source_name TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '',
+        verification_status TEXT NOT NULL CHECK (verification_status='admin_attested'),
+        created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+        UNIQUE(item_fingerprint,currency,sale_price_minor,sold_at,evidence_url)
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS investment_evidence_item_idx ON investment_comparable_evidence(item_fingerprint,currency,sold_at DESC)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS investment_evidence_audit (
+        id TEXT PRIMARY KEY, evidence_id TEXT NOT NULL, action TEXT NOT NULL,
+        actor_type TEXT NOT NULL, detail_json TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS investment_evidence_audit_created_idx ON investment_evidence_audit(created_at DESC)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS investment_screenings (
+        id TEXT PRIMARY KEY, proposal_json TEXT NOT NULL, result_json TEXT NOT NULL,
+        evidence_ids_json TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
 
 
     });
@@ -343,6 +395,107 @@ export class AgentExchangeDirectory extends DurableObject {
       this.ctx.storage.sql.exec("UPDATE federation_candidates SET status='rejected' WHERE id=? AND status='pending_review'", id);
       this.ctx.storage.sql.exec("UPDATE approvals SET status='rejected', decided_at=? WHERE kind='remote_agent_review' AND resource_id=? AND status='pending'", now, id);
       return json({ candidateId: id, status: "rejected", outboundDelivery: "disabled" });
+    }
+
+    if (path === "/api/admin/investment-evidence/comparables") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      if (method === "GET") {
+        const itemFingerprint = (url.searchParams.get("itemFingerprint") || "").trim();
+        if (!itemFingerprint || itemFingerprint.length > 200) return json({ error: "itemFingerprint is required and must be at most 200 characters." }, 400);
+        const limitValue = url.searchParams.get("limit");
+        const limit = limitValue === null ? 50 : Number(limitValue);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "limit must be an integer from 1 to 100." }, 400);
+        const records = this.rows(
+          `SELECT id, item_fingerprint, currency, sale_price_minor, sold_at, evidence_url,
+            source_name, notes, verification_status, created_by, created_at
+           FROM investment_comparable_evidence
+           WHERE item_fingerprint=? ORDER BY sold_at DESC LIMIT ?`,
+          itemFingerprint, limit
+        );
+        return json({ records: records.map((row) => ({
+          evidenceId: row.id, itemFingerprint: row.item_fingerprint, currency: row.currency,
+          salePriceMinor: row.sale_price_minor, soldAt: row.sold_at, evidenceUrl: row.evidence_url,
+          sourceName: row.source_name, notes: row.notes, verificationStatus: row.verification_status,
+          createdBy: row.created_by, createdAt: row.created_at
+        })) });
+      }
+      if (method === "POST") {
+        const parsed = await readBoundedAdminJson(request);
+        if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+        let evidence;
+        try { evidence = normalizeComparableEvidence(parsed.value); }
+        catch (error) { return json({ error: error.message }, 400); }
+        const duplicate = this.rows(
+          `SELECT id FROM investment_comparable_evidence
+           WHERE item_fingerprint=? AND currency=? AND sale_price_minor=? AND sold_at=? AND evidence_url=? LIMIT 1`,
+          evidence.itemFingerprint, evidence.currency, evidence.salePriceMinor, evidence.soldAt, evidence.evidenceUrl
+        )[0];
+        if (duplicate) return json({ error: "This comparable-sale evidence record already exists.", evidenceId: duplicate.id }, 409);
+        const id = safeId();
+        const now = new Date().toISOString();
+        this.ctx.storage.sql.exec(
+          `INSERT INTO investment_comparable_evidence
+           (id,item_fingerprint,currency,sale_price_minor,sold_at,evidence_url,source_name,notes,verification_status,created_by,created_at)
+           VALUES (?,?,?,?,?,?,?,?, 'admin_attested','admin_token',?)`,
+          id, evidence.itemFingerprint, evidence.currency, evidence.salePriceMinor, evidence.soldAt,
+          evidence.evidenceUrl, evidence.sourceName, evidence.notes, now
+        );
+        this.ctx.storage.sql.exec(
+          "INSERT INTO investment_evidence_audit (id,evidence_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'created', 'admin_token', ?, ?)",
+          safeId(), id, JSON.stringify({ itemFingerprint: evidence.itemFingerprint, currency: evidence.currency, salePriceMinor: evidence.salePriceMinor, soldAt: evidence.soldAt, evidenceUrl: evidence.evidenceUrl, sourceName: evidence.sourceName }), now
+        );
+        return json({
+          evidenceId: id, verificationStatus: "admin_attested",
+          message: "Stored as administrator-attested evidence. The server did not independently verify the external marketplace record."
+        }, 201);
+      }
+      return json({ error: "Method not allowed." }, 405);
+    }
+
+    if (method === "POST" && path === "/api/admin/investment-screen") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const parsed = await readBoundedAdminJson(request);
+      if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+      const proposal = parsed.value?.proposal;
+      if (!proposal || typeof proposal !== "object" || Array.isArray(proposal) || proposal.purpose !== "resale") {
+        return json({ error: "A resale proposal is required. Reimbursement and speculative appreciation screening are not enabled." }, 400);
+      }
+      const ids = Array.isArray(proposal.comparableSales) ? proposal.comparableSales.map((item) => item?.evidenceId) : [];
+      if (ids.length < 3 || ids.length > 20 || ids.some((id) => typeof id !== "string" || !id.trim()) || new Set(ids).size !== ids.length) {
+        return json({ error: "Provide 3 to 20 distinct evidence IDs from the administrator-attested evidence store." }, 400);
+      }
+      const placeholders = ids.map(() => "?").join(",");
+      const rows = this.rows(
+        `SELECT id, item_fingerprint, currency, sale_price_minor, sold_at, evidence_url, source_name
+         FROM investment_comparable_evidence WHERE verification_status='admin_attested' AND id IN (${placeholders})`,
+        ...ids
+      );
+      const verifiedComparableSales = rows.map(mapAdminAttestedComparableEvidence);
+      let result;
+      try { result = evaluatePurchaseInvestment(proposal, { verifiedComparableSales }); }
+      catch (error) { return json({ error: error.message }, 400); }
+      const screeningId = safeId();
+      const now = new Date().toISOString();
+      this.ctx.storage.sql.exec(
+        "INSERT INTO investment_screenings (id,proposal_json,result_json,evidence_ids_json,created_by,created_at) VALUES (?,?,?,?, 'admin_token', ?)",
+        screeningId, JSON.stringify(proposal), JSON.stringify(result), JSON.stringify(ids), now
+      );
+      return json({
+        screeningId, result,
+        execution: "disabled",
+        message: "This is an administrator-requested eligibility assessment only. It does not register an agent, authorize a purchase, initiate payment, or create reimbursement rights."
+      });
+    }
+
+    if (method === "GET" && path === "/api/admin/investment-screenings") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const rows = this.rows(
+        "SELECT id, result_json, evidence_ids_json, created_at FROM investment_screenings ORDER BY created_at DESC LIMIT 100"
+      );
+      return json({ screenings: rows.map((row) => ({
+        screeningId: row.id, result: JSON.parse(row.result_json),
+        evidenceIds: JSON.parse(row.evidence_ids_json), createdAt: row.created_at
+      })) });
     }
 
     if (method === "GET" && path === "/api/admin/platform-fee") {
