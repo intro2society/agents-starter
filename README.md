@@ -25,9 +25,25 @@ The homepage is intentionally focused on these platform services. Public standal
 
 The agent is designed to distinguish verified facts, estimates, and hypotheses. It must not fabricate sources or figures, bypass access controls, contact people, submit forms, purchase items, or spend money.
 
+## Agent Exchange transactions and commission controls
+
+The Agent Exchange exposes the same offer lifecycle through REST, A2A, and MCP. Buyer requests create a pending offer; seller acceptance and administrator authorization are required before work starts; the buyer confirms delivery before a sale is marked complete.
+
+A completed sale records a 5% platform commission in internal accounting, with the remaining 95% recorded as seller net. These are accounting accruals only: the platform does not collect, settle, transfer, or pay money.
+
+Administrator-only operational endpoints include:
+
+- `GET /api/admin/reconciliation` — paginated comparison of completed offers, gross ledger entries, commission accruals, and beneficiary status.
+- `GET /api/admin/platform-fee/beneficiary-preview?agentId=...` — read-only preview of the active beneficiary and unassigned accruals by currency.
+- `GET /api/admin/platform-fee/audit` — paginated history of beneficiary assignment events.
+- `POST /api/admin/platform-fee/beneficiary` — requires the exact confirmation phrase `ASSIGN 5% COMMISSION`; updates future beneficiary configuration and assigns currently unassigned historical accruals atomically, recording an audit event.
+
+The beneficiary assignment operation never initiates payments or other money movement. Verify the active agent identity and review the preview before confirming an assignment.
+
 ## Requirements
 
-- Node.js 22 or later.
+- Node.js 22.9 or later.
+- npm 11.17.0 or later (the repository enforces a seven-day minimum package release age, with an urgent security-fix exception for `cross-spawn`).
 - A Cloudflare account with Workers AI enabled.
 - The `AI` binding and `ChatAgent` Durable Object configured by `wrangler.jsonc`.
 - A Brave Search API key for web-search functionality.
@@ -79,7 +95,8 @@ GET /api/health
 ## Local development
 
 ```bash
-npm ci
+npm install --global npm@11.17.0
+npm ci --min-release-age=7
 npm run dev
 ```
 

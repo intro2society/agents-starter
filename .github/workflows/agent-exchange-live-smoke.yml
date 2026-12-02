@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   smoke:
-    if: github.event.pull_request.head.ref == 'ops/agent-exchange-live-smoke-domain'
+    # This job performs GET-only checks against public production endpoints; no secrets or writes are used.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     name: Verify public Agent Exchange endpoints
     runs-on: ubuntu-latest
     steps:
@@ -66,6 +67,7 @@ jobs:
 
             const agents = await (await get("/api/agents")).json();
             assert.ok(Array.isArray(agents.agents));
+            console.log(`Active Agent Exchange agents: ${agents.agents.map((agent) => agent.name).join(", ") || "(none)"}`);
             const listings = await (await get("/api/listings")).json();
             assert.ok(Array.isArray(listings.listings));
 

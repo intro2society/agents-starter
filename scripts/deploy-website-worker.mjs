@@ -4,6 +4,9 @@ const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
 const apiToken = process.env.CLOUDFLARE_API_TOKEN;
 const scriptName = "intro2society";
 
+if (process.env.CONFIRM_PRODUCTION_DEPLOY !== "DEPLOY") {
+  throw new Error("Production deployment is blocked. Set CONFIRM_PRODUCTION_DEPLOY=DEPLOY only after explicit approval.");
+}
 if (!accountId || !apiToken) {
   throw new Error("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required.");
 }
@@ -92,6 +95,11 @@ const metadata = {
 };
 
 const source = await readFile("recovered-production-workers/intro2society/worker.js", "utf8");
+const imagePromptModule = await readFile("recovered-production-workers/intro2society/imagePrompt.js", "utf8");
+const requestGuardsModule = await readFile("recovered-production-workers/intro2society/requestGuards.js", "utf8");
+if (!source.includes('from "./imagePrompt.js"')) {
+  throw new Error("Website Worker does not import the reviewed bounded image prompt helper.");
+}
 if (!source.includes("env.AGENT_STARTER.research")) {
   throw new Error("Website Worker source does not contain the reviewed research RPC integration.");
 }
@@ -99,6 +107,11 @@ if (!source.includes("env.AGENT_STARTER.research")) {
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 form.append("worker.js", new Blob([source], { type: "application/javascript+module" }), "worker.js");
+form.append("imagePrompt.js", new Blob([imagePromptModule], { type: "application/javascript+module" }), "imagePrompt.js");
+if (!source.includes('from "./requestGuards.js"')) {
+  throw new Error("Website Worker does not import the reviewed request guard helper.");
+}
+form.append("requestGuards.js", new Blob([requestGuardsModule], { type: "application/javascript+module" }), "requestGuards.js");
 
 await api(`/workers/scripts/${scriptName}`, { method: "PUT", body: form });
 

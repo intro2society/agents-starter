@@ -55,6 +55,10 @@
       "zone_name": "theintro2society.org"
     },
     {
+      "pattern": "theintro2society.org/api/probate-directory*",
+      "zone_name": "theintro2society.org"
+    },
+    {
       "pattern": "scraper.theintro2society.org/*",
       "zone_name": "theintro2society.org"
     }

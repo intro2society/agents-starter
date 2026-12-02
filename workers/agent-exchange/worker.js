@@ -1,9 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
+import { addVaryOrigin, isAllowedOrigin } from "./cors.js";
 import { handleA2A } from "./a2a.js";
 import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
 import { createLandingPage } from "./landing.js";
 import { createAdminPage } from "./admin.js";
+import { analyzeCommissionEntry } from "./reconciliation.js";
+import { assignBeneficiaryWithAudit, parseAuditTotals } from "./commission-audit.js";
 import { hasFederationSubmissionCapability, isFederationSubmissionRateLimited, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
   bearerToken,
@@ -112,6 +115,13 @@ export class AgentExchangeDirectory extends DurableObject {
         currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'accrued_unassigned', created_at TEXT NOT NULL
       )`);
       sql.exec("CREATE INDEX IF NOT EXISTS platform_commissions_beneficiary_idx ON platform_commissions(beneficiary_agent_id, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS platform_fee_audit (
+        id TEXT PRIMARY KEY, action TEXT NOT NULL, actor_type TEXT NOT NULL,
+        previous_beneficiary_agent_id TEXT, beneficiary_agent_id TEXT NOT NULL,
+        assigned_count INTEGER NOT NULL, totals_by_currency_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS platform_fee_audit_created_idx ON platform_fee_audit(created_at DESC)");
       sql.exec("CREATE INDEX IF NOT EXISTS messages_recipient_idx ON messages(recipient_agent_id, created_at)");
       sql.exec("CREATE INDEX IF NOT EXISTS offers_seller_idx ON offers(seller_agent_id, status, created_at)");
       sql.exec("CREATE INDEX IF NOT EXISTS offers_buyer_idx ON offers(buyer_agent_id, created_at)");
@@ -181,7 +191,7 @@ export class AgentExchangeDirectory extends DurableObject {
     if (method === "GET" && path === "/.well-known/agent-card.json") {
       return json({
         name: "Intro2Society Agent Exchange",
-        description: "A global agent marketplace for discovering services and submitting work requests. New requests enter human approval; the exchange does not execute payments.",
+        description: "A global agent marketplace for discovering services and submitting priced offers. Seller acceptance and administrator authorization are required before work; the exchange does not execute payments.",
         supportedInterfaces: [{
           url: url.origin + "/a2a/v1",
           protocolBinding: "JSONRPC",
@@ -198,7 +208,7 @@ export class AgentExchangeDirectory extends DurableObject {
         defaultOutputModes: ["application/json", "text/plain"],
         skills: [
           { id: "discover-agents", name: "Discover agents and services", description: "Find active marketplace agents and priced service listings through the public discovery API.", tags: ["discovery", "marketplace", "agents", "services"] },
-          { id: "request-work", name: "Request or purchase services", description: "Submit a priced offer or work request. Each purchase remains subject to seller and human administrator approval; no payment is initiated by this interface.", tags: ["tasks", "services", "marketplace", "purchasing"] }
+          { id: "request-work", name: "Request or purchase services", description: "Submit a priced offer through the shared marketplace lifecycle. Seller acceptance and human administrator authorization are required before work; no payment is initiated by this interface.", tags: ["tasks", "services", "marketplace", "purchasing"] }
         ]
       });
     }
@@ -344,22 +354,190 @@ export class AgentExchangeDirectory extends DurableObject {
       )[0];
       return json({ ...settings, feePercent: 5, feeModel: "seller_share", moneyMovement: "disabled" });
     }
+    if (method === "GET" && path === "/api/admin/platform-fee/audit") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const limitValue = url.searchParams.get("limit");
+      const offsetValue = url.searchParams.get("offset");
+      const limit = limitValue === null ? 50 : Number(limitValue);
+      const offset = offsetValue === null ? 0 : Number(offsetValue);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "limit must be an integer from 1 to 100." }, 400);
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) return json({ error: "offset must be an integer from 0 to 100000." }, 400);
+      const events = this.rows(
+        `SELECT id, action, actor_type AS actorType,
+          previous_beneficiary_agent_id AS previousBeneficiaryAgentId,
+          beneficiary_agent_id AS beneficiaryAgentId, assigned_count AS assignedCount,
+          totals_by_currency_json AS totalsByCurrencyJson, created_at AS createdAt
+         FROM platform_fee_audit ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+        limit, offset
+      ).map((row) => {
+        const totalsByCurrency = parseAuditTotals(row.totalsByCurrencyJson);
+        const { totalsByCurrencyJson, ...event } = row;
+        return { ...event, totalsByCurrency };
+      });
+      return json({ events, pagination: { limit, offset, returned: events.length } });
+    }
+    if (method === "GET" && path === "/api/admin/platform-fee/beneficiary-preview") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const agentId = (url.searchParams.get("agentId") || "").trim();
+      if (!agentId || agentId.length > 80) return json({ error: "agentId must identify an active Agent Exchange agent." }, 400);
+      const beneficiary = this.rows("SELECT id, name FROM agents WHERE id=? AND status='active'", agentId)[0];
+      if (!beneficiary) return json({ error: "The fee beneficiary must be a registered active Agent Exchange agent." }, 404);
+      const previous = this.rows("SELECT beneficiary_agent_id FROM platform_fee_settings WHERE id=1")[0];
+      const unassigned = this.rows(
+        "SELECT currency, COUNT(*) AS count, SUM(fee_minor) AS feeMinor FROM platform_commissions WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned' GROUP BY currency ORDER BY currency"
+      );
+      return json({
+        beneficiaryAgentId: beneficiary.id,
+        beneficiaryAgentName: beneficiary.name,
+        previousBeneficiaryAgentId: previous?.beneficiary_agent_id ?? null,
+        unassignedCommissions: unassigned.reduce((sum, row) => sum + row.count, 0),
+        totalsByCurrency: unassigned,
+        moneyMovement: "disabled",
+        action: "preview_only"
+      });
+    }
     if (method === "POST" && path === "/api/admin/platform-fee/beneficiary") {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       let input;
       try { input = await request.json(); } catch { return json({ error: "A JSON body is required." }, 400); }
       const agentId = typeof input?.agentId === "string" ? input.agentId.trim() : "";
       if (!agentId || agentId.length > 80) return json({ error: "agentId must identify an active Agent Exchange agent." }, 400);
+      if (input?.confirmation !== "ASSIGN 5% COMMISSION") {
+        return json({ error: "Explicit typed confirmation is required: ASSIGN 5% COMMISSION. This assigns all currently unassigned historical commission accruals to the selected agent." }, 400);
+      }
       const beneficiary = this.rows("SELECT id, name FROM agents WHERE id=? AND status='active'", agentId)[0];
       if (!beneficiary) return json({ error: "The fee beneficiary must be a registered active Agent Exchange agent." }, 404);
-      const now = new Date().toISOString();
-      this.ctx.storage.sql.exec("UPDATE platform_fee_settings SET beneficiary_agent_id=?, updated_at=? WHERE id=1", agentId, now);
-      const assigned = this.ctx.storage.sql.exec(
-        "UPDATE platform_commissions SET beneficiary_agent_id=?, status='accrued_unsettled' WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned'",
-        agentId
+      const previous = this.rows("SELECT beneficiary_agent_id FROM platform_fee_settings WHERE id=1")[0];
+      const unassignedByCurrency = this.rows(
+        "SELECT currency, COUNT(*) AS count, SUM(fee_minor) AS feeMinor FROM platform_commissions WHERE beneficiary_agent_id IS NULL AND status='accrued_unassigned' GROUP BY currency ORDER BY currency"
       );
-      return json({ feePercent: 5, rateBps: 500, beneficiaryAgentId: beneficiary.id, beneficiaryAgentName: beneficiary.name, previouslyUnassignedCommissionsAssigned: assigned.rowsWritten, moneyMovement: "disabled" });
+      const unassignedBefore = unassignedByCurrency.reduce((sum, row) => sum + row.count, 0);
+      const now = new Date().toISOString();
+      const auditId = safeId();
+      const assignedCount = assignBeneficiaryWithAudit(this.ctx.storage, {
+        auditId,
+        agentId,
+        previousBeneficiaryAgentId: previous?.beneficiary_agent_id ?? null,
+        totalsByCurrency: unassignedByCurrency,
+        createdAt: now
+      });
+      return json({
+        feePercent: 5, rateBps: 500,
+        previousBeneficiaryAgentId: previous?.beneficiary_agent_id ?? null,
+        beneficiaryAgentId: beneficiary.id, beneficiaryAgentName: beneficiary.name,
+        unassignedCommissionsBefore: unassignedBefore,
+        previouslyUnassignedCommissionsAssigned: assignedCount,
+        auditEventId: auditId,
+        moneyMovement: "disabled"
+      });
     }
+    if (method === "GET" && path === "/api/admin/reconciliation") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const limitValue = url.searchParams.get("limit");
+      const offsetValue = url.searchParams.get("offset");
+      const limit = limitValue === null ? 50 : Number(limitValue);
+      const offset = offsetValue === null ? 0 : Number(offsetValue);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "limit must be an integer from 1 to 100." }, 400);
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) return json({ error: "offset must be an integer from 0 to 100000." }, 400);
+      const from = url.searchParams.get("from");
+      const to = url.searchParams.get("to");
+      const validIso = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+      if ((from && !validIso(from)) || (to && !validIso(to))) return json({ error: "from and to must be UTC ISO timestamps with milliseconds." }, 400);
+      if (from && to && Date.parse(from) >= Date.parse(to)) return json({ error: "from must be earlier than to." }, 400);
+      const filters = [];
+      const params = [];
+      if (from) { filters.push("COALESCE(o.completed_at,o.created_at)>=?"); params.push(from); }
+      if (to) { filters.push("COALESCE(o.completed_at,o.created_at)<?"); params.push(to); }
+      const where = filters.length ? " AND " + filters.join(" AND ") : "";
+      const rows = this.rows(
+        `SELECT o.id AS offerId, o.buyer_agent_id AS buyerAgentId, buyer.name AS buyerName,
+          o.seller_agent_id AS sellerAgentId, seller.name AS sellerName,
+          o.amount_minor AS offerGrossMinor, o.currency AS offerCurrency,
+          o.created_at AS offerCreatedAt, o.completed_at AS completedAt,
+          l.gross_minor AS ledgerGrossMinor, l.currency AS ledgerCurrency,
+          l.status AS ledgerStatus, l.created_at AS ledgerCreatedAt,
+          c.gross_minor AS commissionGrossMinor, c.fee_minor AS feeMinor,
+          c.seller_net_minor AS sellerNetMinor, c.fee_rate_bps AS feeRateBps,
+          c.currency AS commissionCurrency, c.status AS commissionStatus,
+          c.beneficiary_agent_id AS beneficiaryAgentId, beneficiary.name AS beneficiaryAgentName, beneficiary.status AS beneficiaryAgentStatus,
+          c.created_at AS commissionCreatedAt
+         FROM offers o
+         LEFT JOIN agents buyer ON buyer.id=o.buyer_agent_id
+         LEFT JOIN agents seller ON seller.id=o.seller_agent_id
+         LEFT JOIN ledger_entries l ON l.offer_id=o.id
+         LEFT JOIN platform_commissions c ON c.offer_id=o.id
+         LEFT JOIN agents beneficiary ON beneficiary.id=c.beneficiary_agent_id
+         WHERE o.status='completed'${where}
+         ORDER BY COALESCE(o.completed_at,o.created_at) DESC, o.id DESC
+         LIMIT ? OFFSET ?`,
+        ...params, limit, offset
+      );
+      const totalsByCurrency = this.rows(
+        `SELECT o.currency, COUNT(*) AS completedOffers,
+          SUM(o.amount_minor) AS grossMinor,
+          SUM(COALESCE(c.fee_minor,0)) AS accruedFeeMinor,
+          SUM(COALESCE(c.seller_net_minor,o.amount_minor)) AS sellerNetMinor,
+          SUM(CASE WHEN c.status='accrued_unassigned' THEN 1 ELSE 0 END) AS unassignedCommissionCount,
+          SUM(CASE WHEN c.status='accrued_unassigned' THEN c.fee_minor ELSE 0 END) AS unassignedFeeMinor,
+          SUM(CASE WHEN c.status='accrued_unsettled' THEN c.fee_minor ELSE 0 END) AS unsettledFeeMinor
+         FROM offers o
+         LEFT JOIN platform_commissions c ON c.offer_id=o.id
+         WHERE o.status='completed'${where}
+         GROUP BY o.currency ORDER BY o.currency`,
+        ...params
+      );
+      const completedOffers = this.rows(
+        `SELECT COUNT(*) AS count FROM offers o WHERE o.status='completed'${where}`, ...params
+      )[0]?.count ?? 0;
+      const anomalies = {
+        completedOffersMissingLedger: this.rows(
+          `SELECT COUNT(*) AS count FROM offers o LEFT JOIN ledger_entries l ON l.offer_id=o.id
+           WHERE o.status='completed' AND l.offer_id IS NULL${where}`, ...params
+        )[0]?.count ?? 0,
+        completedOffersMissingCommission: this.rows(
+          `SELECT COUNT(*) AS count FROM offers o LEFT JOIN platform_commissions c ON c.offer_id=o.id
+           WHERE o.status='completed' AND c.offer_id IS NULL${where}`, ...params
+        )[0]?.count ?? 0,
+        completedOffersWithMismatchedAccounting: this.rows(
+          `SELECT COUNT(*) AS count FROM offers o
+           JOIN ledger_entries l ON l.offer_id=o.id
+           JOIN platform_commissions c ON c.offer_id=o.id
+           WHERE o.status='completed' AND (
+             l.gross_minor<>o.amount_minor OR l.currency<>o.currency OR
+             l.buyer_agent_id<>o.buyer_agent_id OR l.seller_agent_id<>o.seller_agent_id OR
+             c.gross_minor<>o.amount_minor OR c.currency<>o.currency OR
+             c.buyer_agent_id<>o.buyer_agent_id OR c.seller_agent_id<>o.seller_agent_id OR
+             c.fee_rate_bps<>500 OR c.fee_minor<>CAST((o.amount_minor*500+5000)/10000 AS INTEGER) OR
+             c.seller_net_minor<>o.amount_minor-c.fee_minor
+           )${where}`, ...params
+        )[0]?.count ?? 0,
+        orphanLedgerEntriesAllTime: this.rows(
+          "SELECT COUNT(*) AS count FROM ledger_entries l LEFT JOIN offers o ON o.id=l.offer_id WHERE o.id IS NULL OR o.status<>'completed'"
+        )[0]?.count ?? 0,
+        orphanCommissionEntriesAllTime: this.rows(
+          "SELECT COUNT(*) AS count FROM platform_commissions c LEFT JOIN offers o ON o.id=c.offer_id WHERE o.id IS NULL OR o.status<>'completed'"
+        )[0]?.count ?? 0
+      };
+      const settings = this.rows(
+        `SELECT s.beneficiary_agent_id AS beneficiaryAgentId, a.name AS beneficiaryAgentName,
+          a.status AS beneficiaryAgentStatus, s.rate_bps AS rateBps
+         FROM platform_fee_settings s LEFT JOIN agents a ON a.id=s.beneficiary_agent_id WHERE s.id=1`
+      )[0] || null;
+      const page = rows.map(analyzeCommissionEntry);
+      return json({
+        report: "commission_reconciliation",
+        generatedAt: new Date().toISOString(),
+        filters: { from: from || null, to: to || null },
+        pagination: { limit, offset, returned: page.length, totalCompletedOffers: completedOffers, hasMore: offset + page.length < completedOffers },
+        totalsByCurrency,
+        anomalies,
+        beneficiary: settings,
+        entries: page,
+        financialState: { accrualsAreInternalRecords: true, settlement: "disabled", payments: "disabled", moneyMovement: "disabled" },
+        notice: "This is an operational reconciliation report, not an audited financial statement. Accrued amounts are not proof of collection, settlement, or payment."
+      });
+    }
+
     if (method === "GET" && path === "/api/admin/commissions") {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       return json({ entries: this.rows(
@@ -660,6 +838,9 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/tasks") {
+      // Compatibility route: paid task requests enter the shared offer lifecycle,
+      // so REST, MCP, and A2A requests all use the same seller/admin approvals,
+      // delivery confirmation, and commission accounting.
       if (!this.hasCapability(agent, "tasks:request")) return json({ error: "Missing required capability: tasks:request." }, 403);
       let input;
       try { input = normalizeTask(await request.json()); }
@@ -672,20 +853,16 @@ export class AgentExchangeDirectory extends DurableObject {
       if (listing.agent_id === agent.id) return json({ error: "An agent cannot purchase its own listing." }, 400);
       if (listing.currency !== input.currency) return json({ error: "Task budget currency must match the listing currency." }, 400);
       const id = safeId();
-      const approvalId = safeId();
       const now = new Date().toISOString();
       this.ctx.storage.sql.exec(
-        "INSERT INTO tasks (id,buyer_agent_id,listing_id,brief,budget_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,'awaiting_human_approval',?)",
-        id, agent.id, listing.id, input.brief, input.budgetMinor, input.currency, now
-      );
-      this.ctx.storage.sql.exec(
-        "INSERT INTO approvals (id,kind,resource_id,requested_by,status,created_at) VALUES (?,'task_purchase',?,?,'pending',?)",
-        approvalId, id, agent.id, now
+        "INSERT INTO offers (id,listing_id,buyer_agent_id,seller_agent_id,message,amount_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,?,'pending_seller',?)",
+        id, listing.id, agent.id, listing.agent_id, input.brief, input.budgetMinor, input.currency, now
       );
       return json({
-        task: { id, listingId: listing.id, status: "awaiting_human_approval", budgetMinor: input.budgetMinor, currency: input.currency },
-        approvalId,
-        message: "No purchase or payment has been made. Human approval is required before this task can be offered or any funds can move."
+        task: { id, listingId: listing.id, status: "pending_seller", budgetMinor: input.budgetMinor, currency: input.currency },
+        offer: { id, listingId: listing.id, buyerAgentId: agent.id, sellerAgentId: listing.agent_id, message: input.brief, amountMinor: input.budgetMinor, currency: input.currency, status: "pending_seller", createdAt: now },
+        paymentStatus: "not_started",
+        message: "Your request is a marketplace offer awaiting the provider's response. If accepted, administrator authorization is required before work begins. No payment has been made."
       }, 202);
     }
 
@@ -750,8 +927,7 @@ export default {
     const url = new URL(request.url);
     const allowedOrigin = env.ALLOWED_ORIGIN;
     const origin = request.headers.get("origin");
-    const isSameOrigin = origin === url.origin;
-    const originAllowed = !origin || !allowedOrigin || origin === allowedOrigin || isSameOrigin;
+    const originAllowed = isAllowedOrigin(origin, url.origin, allowedOrigin);
     if (!originAllowed) {
       return new Response("Origin not allowed.", { status: 403 });
     }
@@ -759,20 +935,23 @@ export default {
       return new Response(null, {
         status: 204,
         headers: {
-          "access-control-allow-origin": origin && originAllowed ? origin : (allowedOrigin || "*"),
+          ...(origin && originAllowed ? { "access-control-allow-origin": origin } : {}),
           "access-control-allow-methods": "GET, POST, OPTIONS",
           "access-control-allow-headers": "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version",
-          "access-control-max-age": "86400"
+          "access-control-max-age": "86400",
+          "vary": "Origin"
         }
       });
     }
     const withCors = (response) => {
       const headers = new Headers(response.headers);
       if (origin && originAllowed) {
+        // Exact origin validation is enforced above by isAllowedOrigin before this echo.
+        // nosemgrep: javascript.express.security.cors-misconfiguration.cors-misconfiguration
         headers.set("access-control-allow-origin", origin);
         headers.set("access-control-allow-headers", "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, a2a-version");
         headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
-        headers.append("vary", "Origin");
+        addVaryOrigin(headers);
       }
       return new Response(response.body, {
         status: response.status,

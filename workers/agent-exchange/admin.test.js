@@ -23,3 +23,33 @@ test("admin console renders untrusted values using textContent", () => {
   assert.match(html, /textContent/);
   assert.doesNotMatch(html, /innerHTML/);
 });
+
+test("admin console requires typed confirmation before assigning the commission beneficiary", () => {
+  const html = createAdminPage();
+  assert.match(html, /ASSIGN 5% COMMISSION/);
+  assert.match(html, /ALL currently unassigned historical 5% commission accruals/);
+  assert.match(html, /previouslyUnassignedCommissionsAssigned/);
+});
+
+
+test("admin console previews beneficiary identity and historical amounts before typed confirmation", () => {
+  const html = createAdminPage();
+  assert.match(html, /beneficiary-preview\?agentId=/);
+  assert.match(html, /PREVIEW ONLY/);
+  assert.match(html, /Amounts by currency/);
+  assert.match(html, /Verify the agent identity/);
+  assert.match(html, /ASSIGN 5% COMMISSION/);
+});
+
+test("admin console displays the beneficiary assignment audit history", () => {
+  const html = createAdminPage();
+  assert.match(html, /\/api\/admin\/platform-fee\/audit/);
+  assert.match(html, /Beneficiary assignment audit/);
+  assert.match(html, /does not represent a payment/);
+});
+
+test("admin console binds the beneficiary audit response before rendering it", () => {
+  const html = createAdminPage();
+  assert.ok(html.includes("const [agents,approvals,fee,active,commissions,reconciliation,audit]=await Promise.all(["));
+  assert.ok(html.includes('api("/api/admin/platform-fee/audit?limit=20&offset=0")'));
+});
