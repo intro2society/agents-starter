@@ -155,7 +155,7 @@ export class AgentExchangeDirectory extends DurableObject {
         action TEXT NOT NULL, created_at TEXT NOT NULL
       )`);
       sql.exec(`CREATE TABLE IF NOT EXISTS platform_agent_roles (
-        agent_id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK (role IN ('platform_admin','platform_growth')),
+        agent_id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK (role IN ('platform_admin','platform_growth','platform_admin_growth')),
         display_name TEXT NOT NULL, created_at TEXT NOT NULL
       )`);
 
@@ -350,7 +350,7 @@ export class AgentExchangeDirectory extends DurableObject {
       const agentId = typeof input?.agentId === "string" ? input.agentId.trim() : "";
       const role = input?.role;
       const displayName = typeof input?.displayName === "string" ? input.displayName.trim() : "";
-      if (!agentId || !["platform_admin", "platform_growth"].includes(role) || !displayName || displayName.length > 100) return json({ error: "agentId, role (platform_admin|platform_growth), and displayName are required." }, 400);
+      if (!agentId || !["platform_admin", "platform_growth", "platform_admin_growth"].includes(role) || !displayName || displayName.length > 100) return json({ error: "agentId, role (platform_admin|platform_growth|platform_admin_growth), and displayName are required." }, 400);
       const agentRecord = this.rows("SELECT id, status FROM agents WHERE id=?", agentId)[0];
       if (!agentRecord || agentRecord.status !== "active") return json({ error: "Platform identities must reference an active agent record." }, 404);
       this.ctx.storage.sql.exec("INSERT INTO platform_agent_roles (agent_id,role,display_name,created_at) VALUES (?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET role=excluded.role, display_name=excluded.display_name", agentId, role, displayName, new Date().toISOString());
