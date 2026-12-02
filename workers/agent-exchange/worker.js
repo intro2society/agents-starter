@@ -8,6 +8,7 @@ import { createAdminPage } from "./admin.js";
 import { analyzeCommissionEntry } from "./reconciliation.js";
 import { evaluatePurchaseInvestment } from "./buying-policy.js";
 import { mapAdminAttestedComparableEvidence, normalizeComparableEvidence } from "./investment-evidence.js";
+import { mapAdminAttestedPurchaseQuote, normalizePurchaseQuote, PURCHASE_COST_FIELDS } from "./investment-purchase-quote.js";
 import { assignBeneficiaryWithAudit, parseAuditTotals } from "./commission-audit.js";
 import { hasFederationSubmissionCapability, isFederationSubmissionRateLimited, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
 import {
@@ -183,6 +184,21 @@ export class AgentExchangeDirectory extends DurableObject {
         actor_type TEXT NOT NULL, detail_json TEXT NOT NULL, created_at TEXT NOT NULL
       )`);
       sql.exec("CREATE INDEX IF NOT EXISTS investment_evidence_audit_created_idx ON investment_evidence_audit(created_at DESC)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS investment_purchase_quotes (
+        id TEXT PRIMARY KEY, item_fingerprint TEXT NOT NULL, currency TEXT NOT NULL,
+        purchase_price_minor INTEGER NOT NULL, additional_costs_json TEXT NOT NULL,
+        source_url TEXT NOT NULL, source_name TEXT NOT NULL, source_record_id TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '', verification_status TEXT NOT NULL CHECK (verification_status='admin_attested'),
+        status TEXT NOT NULL CHECK (status IN ('active','revoked')),
+        expires_at TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+        UNIQUE(item_fingerprint,currency,source_name,source_record_id)
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS investment_purchase_quotes_item_idx ON investment_purchase_quotes(item_fingerprint,currency,status,expires_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS investment_quote_audit (
+        id TEXT PRIMARY KEY, quote_id TEXT NOT NULL, action TEXT NOT NULL,
+        actor_type TEXT NOT NULL, detail_json TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS investment_quote_audit_created_idx ON investment_quote_audit(created_at DESC)");
       sql.exec(`CREATE TABLE IF NOT EXISTS investment_screenings (
         id TEXT PRIMARY KEY, proposal_json TEXT NOT NULL, result_json TEXT NOT NULL,
         evidence_ids_json TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL
@@ -200,6 +216,21 @@ export class AgentExchangeDirectory extends DurableObject {
     if (!proposal || typeof proposal !== "object" || Array.isArray(proposal) || proposal.purpose !== "resale") {
       throw new Error("A resale proposal is required. Reimbursement and speculative appreciation screening are not enabled.");
     }
+    const purchaseQuoteId = typeof proposal.purchaseQuoteId === "string" ? proposal.purchaseQuoteId.trim() : "";
+    if (!purchaseQuoteId || purchaseQuoteId.length > 80) throw new Error("A server-stored purchaseQuoteId is required; agent-supplied acquisition prices and costs are not accepted.");
+    const now = new Date().toISOString();
+    const quoteRow = this.rows(
+      `SELECT id,item_fingerprint,currency,purchase_price_minor,additional_costs_json,source_url,
+        source_name,source_record_id,expires_at
+       FROM investment_purchase_quotes
+       WHERE id=? AND verification_status='admin_attested' AND status='active' AND expires_at>?`,
+      purchaseQuoteId, now
+    )[0];
+    if (!quoteRow) throw new Error("The administrator-attested purchase quote was not found, has been revoked, or has expired.");
+    const quote = mapAdminAttestedPurchaseQuote(quoteRow);
+    if (proposal.itemFingerprint !== undefined && proposal.itemFingerprint !== quote.itemFingerprint) {
+      throw new Error("The proposal item fingerprint does not match the administrator-attested purchase quote.");
+    }
     const ids = Array.isArray(proposal.comparableSales) ? proposal.comparableSales.map((item) => item?.evidenceId) : [];
     if (ids.length < 3 || ids.length > 20 || ids.some((id) => typeof id !== "string" || !id.trim()) || new Set(ids).size !== ids.length) {
       throw new Error("Provide 3 to 20 distinct evidence IDs from the administrator-attested evidence store.");
@@ -211,16 +242,27 @@ export class AgentExchangeDirectory extends DurableObject {
       ...ids
     );
     const verifiedComparableSales = rows.map(mapAdminAttestedComparableEvidence);
-    const result = evaluatePurchaseInvestment(proposal, { verifiedComparableSales });
+    const policyProposal = {
+      purpose: "resale",
+      currency: quote.currency,
+      itemFingerprint: quote.itemFingerprint,
+      purchasePriceMinor: quote.purchasePriceMinor,
+      ...Object.fromEntries(PURCHASE_COST_FIELDS.map((field) => [field, quote[field] ?? 0])),
+      expectedHoldingDays: proposal.expectedHoldingDays,
+      comparableSales: proposal.comparableSales
+    };
+    const result = evaluatePurchaseInvestment(policyProposal, { verifiedComparableSales });
     const screeningId = safeId();
-    const now = new Date().toISOString();
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec(
         "INSERT INTO investment_screenings (id,proposal_json,result_json,evidence_ids_json,created_by,created_at) VALUES (?,?,?,?,?,?)",
-        screeningId, JSON.stringify(proposal), JSON.stringify(result), JSON.stringify(ids), createdBy, now
+        screeningId, JSON.stringify({ purchaseQuoteId, proposal: policyProposal }), JSON.stringify(result), JSON.stringify(ids), createdBy, now
       );
     });
-    return { screeningId, result, evidenceIds: ids };
+    return {
+      screeningId, result, evidenceIds: ids,
+      purchaseQuote: { quoteId: quote.quoteId, verificationStatus: quote.verificationStatus, sourceName: quote.sourceName, sourceRecordId: quote.sourceRecordId, expiresAt: quote.expiresAt }
+    };
   }
 
   async authenticate(request) {
