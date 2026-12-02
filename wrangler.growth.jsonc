@@ -8,7 +8,7 @@
   "account_id": "6d121e7041ead643e98f3562a9866c0a",
   "vars": {
     "ACCESS_ISSUER": "https://intro2society.cloudflareaccess.com",
-    "ACCESS_AUD": "f9cc59ad88801427659cb79aa81964d200be75ce2d4c3c86afa06b261ee2f0a1"
+    "ACCESS_AUD": "a37c597cb2920cdefa5f55326ef3a612c814c2f228dd665f518d6e45ab03cabd"
   },
   "ai": { "binding": "AI" },
   "durable_objects": {
