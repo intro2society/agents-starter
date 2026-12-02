@@ -2,13 +2,22 @@ name: Deploy agent-starter
 
 on:
   workflow_dispatch:
+    inputs:
+      confirm_production_deploy:
+        description: "Select DEPLOY only after explicit production approval"
+        required: true
+        type: choice
+        options:
+          - NO
+          - DEPLOY
+        default: NO
 
 permissions:
   contents: read
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_production_deploy == 'DEPLOY'
     name: Deploy Cloudflare agent Worker
     runs-on: ubuntu-latest
     steps:
