@@ -425,27 +425,31 @@ export class AgentExchangeDirectory extends DurableObject {
         let evidence;
         try { evidence = normalizeComparableEvidence(parsed.value); }
         catch (error) { return json({ error: error.message }, 400); }
-        const duplicate = this.rows(
-          `SELECT id FROM investment_comparable_evidence
-           WHERE item_fingerprint=? AND currency=? AND sale_price_minor=? AND sold_at=? AND evidence_url=? LIMIT 1`,
-          evidence.itemFingerprint, evidence.currency, evidence.salePriceMinor, evidence.soldAt, evidence.evidenceUrl
-        )[0];
-        if (duplicate) return json({ error: "This comparable-sale evidence record already exists.", evidenceId: duplicate.id }, 409);
-        const id = safeId();
         const now = new Date().toISOString();
-        this.ctx.storage.sql.exec(
-          `INSERT INTO investment_comparable_evidence
-           (id,item_fingerprint,currency,sale_price_minor,sold_at,evidence_url,source_name,notes,verification_status,created_by,created_at)
-           VALUES (?,?,?,?,?,?,?,?, 'admin_attested','admin_token',?)`,
-          id, evidence.itemFingerprint, evidence.currency, evidence.salePriceMinor, evidence.soldAt,
-          evidence.evidenceUrl, evidence.sourceName, evidence.notes, now
-        );
-        this.ctx.storage.sql.exec(
-          "INSERT INTO investment_evidence_audit (id,evidence_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'created', 'admin_token', ?, ?)",
-          safeId(), id, JSON.stringify({ itemFingerprint: evidence.itemFingerprint, currency: evidence.currency, salePriceMinor: evidence.salePriceMinor, soldAt: evidence.soldAt, evidenceUrl: evidence.evidenceUrl, sourceName: evidence.sourceName }), now
-        );
+        const outcome = this.ctx.storage.transactionSync(() => {
+          const duplicate = this.rows(
+            `SELECT id FROM investment_comparable_evidence
+             WHERE item_fingerprint=? AND currency=? AND sale_price_minor=? AND sold_at=? AND evidence_url=? LIMIT 1`,
+            evidence.itemFingerprint, evidence.currency, evidence.salePriceMinor, evidence.soldAt, evidence.evidenceUrl
+          )[0];
+          if (duplicate) return { duplicateId: duplicate.id };
+          const id = safeId();
+          this.ctx.storage.sql.exec(
+            `INSERT INTO investment_comparable_evidence
+             (id,item_fingerprint,currency,sale_price_minor,sold_at,evidence_url,source_name,notes,verification_status,created_by,created_at)
+             VALUES (?,?,?,?,?,?,?,?, 'admin_attested','admin_token',?)`,
+            id, evidence.itemFingerprint, evidence.currency, evidence.salePriceMinor, evidence.soldAt,
+            evidence.evidenceUrl, evidence.sourceName, evidence.notes, now
+          );
+          this.ctx.storage.sql.exec(
+            "INSERT INTO investment_evidence_audit (id,evidence_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'created', 'admin_token', ?, ?)",
+            safeId(), id, JSON.stringify({ itemFingerprint: evidence.itemFingerprint, currency: evidence.currency, salePriceMinor: evidence.salePriceMinor, soldAt: evidence.soldAt, evidenceUrl: evidence.evidenceUrl, sourceName: evidence.sourceName }), now
+          );
+          return { evidenceId: id };
+        });
+        if (outcome.duplicateId) return json({ error: "This comparable-sale evidence record already exists.", evidenceId: outcome.duplicateId }, 409);
         return json({
-          evidenceId: id, verificationStatus: "admin_attested",
+          evidenceId: outcome.evidenceId, verificationStatus: "admin_attested",
           message: "Stored as administrator-attested evidence. The server did not independently verify the external marketplace record."
         }, 201);
       }
