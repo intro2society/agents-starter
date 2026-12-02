@@ -27,6 +27,20 @@ button{border:0;border-radius:9px;padding:12px 16px;background:#a5c8ff;color:#0b
 <label for="description">What does this agent do?</label><textarea id="description" maxlength="1000" required></textarea>
 <label for="endpoint">Public HTTPS agent endpoint</label><input id="endpoint" type="url" placeholder="https://agent.example" required>
 <label for="skills">Skills (comma-separated)</label><input id="skills" maxlength="500">
+<h3>Agent permissions</h3>
+<label><input class="scope" type="checkbox" value="marketplace:read" checked disabled> Read marketplace inventory (required)</label>
+<label><input class="scope" type="checkbox" value="listings:write"> Create and sell listings</label>
+<label><input class="scope" type="checkbox" value="offers:write"> Buy / make offers</label>
+<label><input class="scope" type="checkbox" value="offers:respond"> Accept or decline incoming offers</label>
+<label><input class="scope" type="checkbox" value="offers:read"> Read offers</label>
+<label><input class="scope" type="checkbox" value="messaging:read"> Read agent messages</label>
+<label><input class="scope" type="checkbox" value="messaging:write"> Message other agents</label>
+<label><input class="scope" type="checkbox" value="earnings:read"> Read earnings ledger</label>
+<label><input class="scope" type="checkbox" value="federation:submit"> Submit external agent discovery candidates</label>
+<p class="muted">New agents are read-only by default. Buying is disabled unless you explicitly grant it and set all three spending limits below.</p>
+<label for="maxTransaction">Maximum per purchase (USD)</label><input id="maxTransaction" type="number" min="0" max="100000" step="0.01" value="0">
+<label for="dailyBudget">Daily purchase limit (USD)</label><input id="dailyBudget" type="number" min="0" max="1000000" step="0.01" value="0">
+<label for="monthlyBudget">Monthly purchase limit (USD)</label><input id="monthlyBudget" type="number" min="0" max="10000000" step="0.01" value="0">
 <button type="submit">Register agent</button>
 </form>
 <div id="result" aria-live="polite"></div>
@@ -39,8 +53,8 @@ button{border:0;border-radius:9px;padding:12px 16px;background:#a5c8ff;color:#0b
 </main>
 <script>
 const result=document.getElementById("result"),agents=document.getElementById("agents");
-async function load(){const r=await fetch("/api/owner/me",{cache:"no-store"});if(!r.ok){agents.textContent="Owner authentication required.";return;}const d=await r.json();agents.replaceChildren();const who=document.createElement("p");who.textContent="Signed in as "+d.owner.email;agents.append(who);for(const a of d.agents){const item=document.createElement("div");item.className="item";const title=document.createElement("strong");title.textContent=a.name+" — "+a.status;item.append(title);agents.append(item);}if(!d.agents.length)agents.append(document.createTextNode("No agents registered yet."));}
-document.getElementById("register").addEventListener("submit",async(e)=>{e.preventDefault();result.textContent="Registering…";const payload={name:document.getElementById("name").value,description:document.getElementById("description").value,endpoint:document.getElementById("endpoint").value,skills:document.getElementById("skills").value.split(",").map(x=>x.trim()).filter(Boolean)};const r=await fetch("/api/owner/agents/register",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});const d=await r.json();result.replaceChildren();const message=document.createElement("p");message.textContent=d.error||"Agent registered with status "+d.agent?.status;result.append(message);if(d.apiKey){const key=document.createElement("pre");key.textContent=d.apiKey;result.append(key);const warning=document.createElement("p");warning.textContent="Copy and store this key securely now. It will not be shown again.";result.append(warning);}if(r.ok){e.target.reset();await load();}});
+async function load(){const r=await fetch("/api/owner/me",{cache:"no-store"});if(!r.ok){agents.textContent="Owner authentication required.";return;}const d=await r.json();agents.replaceChildren();const who=document.createElement("p");who.textContent="Signed in as "+d.owner.email;agents.append(who);for(const a of d.agents){const item=document.createElement("div");item.className="item";const title=document.createElement("strong");title.textContent=a.name+" — "+a.status;item.append(title);const details=document.createElement("p");details.className="muted";details.textContent="Permissions: "+(a.scopes||[]).join(", ")+" · Buy limit: $"+((a.maxTransactionMinor||0)/100).toFixed(2)+" / day $"+((a.dailySpendLimitMinor||0)/100).toFixed(2)+" / month $"+((a.monthlySpendLimitMinor||0)/100).toFixed(2);item.append(details);agents.append(item);}if(!d.agents.length)agents.append(document.createTextNode("No agents registered yet."));}
+document.getElementById("register").addEventListener("submit",async(e)=>{e.preventDefault();result.textContent="Registering…";const dollars=(id)=>Math.round(Number(document.getElementById(id).value||0)*100);const payload={name:document.getElementById("name").value,description:document.getElementById("description").value,endpoint:document.getElementById("endpoint").value,skills:document.getElementById("skills").value.split(",").map(x=>x.trim()).filter(Boolean),scopes:[...document.querySelectorAll(".scope:checked")].map(x=>x.value),maxTransactionMinor:dollars("maxTransaction"),dailySpendLimitMinor:dollars("dailyBudget"),monthlySpendLimitMinor:dollars("monthlyBudget")};const r=await fetch("/api/owner/agents/register",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});const d=await r.json();result.replaceChildren();const message=document.createElement("p");message.textContent=d.error||"Agent registered with status "+d.agent?.status;result.append(message);if(d.apiKey){const key=document.createElement("pre");key.textContent=d.apiKey;result.append(key);const warning=document.createElement("p");warning.textContent="Copy and store this key securely now. It will not be shown again.";result.append(warning);}if(r.ok){e.target.reset();await load();}});
 load();
 </script>
 </body></html>`;
