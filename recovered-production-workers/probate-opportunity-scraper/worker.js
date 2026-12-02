@@ -40,7 +40,7 @@ return PAGE.replace('<section class="panel"><h2>Research worksheet</h2>',panel+'
 export default {async fetch(request,env){const u=new URL(request.url);
 if(u.pathname==='/api/research'){
 if(request.method!=='POST')return new Response('Method not allowed',{status:405,headers:{Allow:'POST'}});
-const contentType=request.headers.get('content-type')||'';if(!/^application\\/json(?:\\s*;|$)/i.test(contentType))return Response.json({error:'Content-Type must be application/json.'},{status:415});
+const contentType=request.headers.get('content-type')||'';if(!/^application\/json(?:\s*;|$)/i.test(contentType))return Response.json({error:'Content-Type must be application/json.'},{status:415});
 let rawBody;try{rawBody=await request.text()}catch{return Response.json({error:'Could not read request body.'},{status:400})}if(new TextEncoder().encode(rawBody).byteLength>8192)return Response.json({error:'Request body is too large.'},{status:413});
 let body;try{body=JSON.parse(rawBody)}catch{return Response.json({error:'Expected a JSON request body.'},{status:400})}
 const estate=typeof body.estate==='string'?body.estate.trim():'',state=typeof body.state==='string'?body.state.trim():'',county=typeof body.county==='string'?body.county.trim():'',keywords=typeof body.keywords==='string'?body.keywords.trim():'';
