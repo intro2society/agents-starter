@@ -45,7 +45,8 @@ function createForwardedRequest(request, bindingName, requestId) {
     url.pathname = suffix || "/";
     targetUrl = url.toString();
   }
-  return new Request(targetUrl, { ...request, headers });
+  const withRequestId = new Request(request, { headers });
+  return targetUrl === request.url ? withRequestId : new Request(targetUrl, withRequestId);
 }
 
 async function checkService(binding, request) {
