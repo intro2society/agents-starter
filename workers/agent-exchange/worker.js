@@ -341,7 +341,7 @@ export class AgentExchangeDirectory extends DurableObject {
       const agents = this.rows("SELECT a.id, a.name, a.description, a.status, a.created_at AS createdAt, s.scopes_json AS scopesJson, s.currency, s.max_transaction_minor AS maxTransactionMinor, s.daily_spend_limit_minor AS dailySpendLimitMinor, s.monthly_spend_limit_minor AS monthlySpendLimitMinor FROM agents a JOIN agent_owners o ON o.agent_id=a.id LEFT JOIN owner_agent_settings s ON s.agent_id=a.id WHERE o.owner_subject=? ORDER BY a.created_at DESC LIMIT 100", owner.subject).map((agent) => ({ ...agent, scopes: JSON.parse(agent.scopesJson || "[]"), scopesJson: undefined }));
       return json({ owner: { email: owner.email, name: owner.name }, agents });
     }
-    const ownerAgentAction = path.match(/^\\/api\\/owner\\/agents\\/([a-f0-9-]+)\\/(pause|resume|revoke)$/i);
+    const ownerAgentAction = path.match(new RegExp("^/api/owner/agents/([a-f0-9-]+)/(pause|resume|revoke)$", "i"));
     if (method === "POST" && ownerAgentAction) {
       const owner = await this.authenticateOwner(request);
       if (!owner) return json({ error: "Verified Cloudflare Access owner login is required." }, 401);
