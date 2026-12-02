@@ -6,12 +6,14 @@ on:
     branches: [main]
     paths:
       - "scripts/live-probate-research-smoke.mjs"
+      - "scripts/live-chat-citation-smoke.mjs"
       - ".github/workflows/live-website-smoke.yml"
   push:
     branches: [main]
     paths:
       - "scripts/live-website-smoke.mjs"
       - "scripts/live-probate-research-smoke.mjs"
+      - "scripts/live-chat-citation-smoke.mjs"
       - ".github/workflows/live-website-smoke.yml"
 
 permissions:
@@ -32,6 +34,21 @@ jobs:
           node-version: 22
       - name: Run one bounded live research request
         run: node scripts/live-probate-research-smoke.mjs
+
+  chat-citations:
+    if: github.event_name == 'pull_request'
+    name: Verify one live chat answer includes source URLs
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run one bounded text-only chat request
+        run: node scripts/live-chat-citation-smoke.mjs
 
   website:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
