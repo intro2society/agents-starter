@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyAccessIdentity } from "../agent-exchange/owner-auth.js";
+import { createGrowthAdminPage } from "./admin-page.js";
 import {
   escapeHtml,
   parseModelJson,
@@ -232,9 +233,22 @@ export default {
           !Number.isSafeInteger(event.amountMinor) || event.amountMinor < 0 || !/^[A-Z]{3}$/.test(event.currency || "")) return json({ error: "Invalid revenue event." }, 400);
       return json(await state.recordRevenue(event), 202);
     }
-    if (path.startsWith("/admin/")) {
+    if (path === "/admin" || path.startsWith("/admin/")) {
       const owner = await verifyAccessIdentity(request, env);
       if (!owner) return json({ error: "Verified owner login required." }, 401);
+      if (request.method === "GET" && path === "/admin") {
+        return new Response(createGrowthAdminPage(), {
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+            "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+            "x-content-type-options": "nosniff",
+            "x-frame-options": "DENY",
+            "referrer-policy": "no-referrer"
+          }
+        });
+      }
+
       if (request.method === "GET" && path === "/admin/summary") return json({ owner: owner.email, ...(await state.summary()) });
       if (request.method === "GET" && path === "/admin/products") return json({ products: await state.listProductDrafts() });
       if (request.method === "POST" && path === "/admin/run") return json(await state.generateCycle({ force: true }));
