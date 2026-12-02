@@ -3,10 +3,8 @@ import { addVaryOrigin, isAllowedOrigin } from "./cors.js";
 import { handleA2A } from "./a2a.js";
 import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
-import { createLandingPage } from "./landing.js";
-import { createAdminPage } from "./admin.js";
-import { verifyAccessIdentity } from "./owner-auth.js";
 import { createOwnerPage } from "./owner-page.js";
+import { verifyAccessIdentity } from "./owner-auth.js";
 import { analyzeCommissionEntry } from "./reconciliation.js";
 import { assignBeneficiaryWithAudit, parseAuditTotals } from "./commission-audit.js";
 import { hasFederationSubmissionCapability, isFederationSubmissionRateLimited, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
@@ -150,6 +148,10 @@ export class AgentExchangeDirectory extends DurableObject {
         id TEXT PRIMARY KEY, owner_subject TEXT NOT NULL, agent_id TEXT NOT NULL,
         action TEXT NOT NULL, created_at TEXT NOT NULL
       )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS platform_agent_roles (
+        agent_id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK (role IN ('platform_admin','platform_growth')),
+        display_name TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
 
 
     });
@@ -164,8 +166,10 @@ export class AgentExchangeDirectory extends DurableObject {
     if (!token) return null;
     const tokenHash = await digest(token);
     const credential = this.rows(
-      `SELECT a.id, a.name, a.status, c.id AS credential_id, c.scopes_json, c.expires_at
+      `SELECT a.id, a.name, a.status, c.id AS credential_id, c.scopes_json, c.expires_at,
+          r.role AS platform_role
        FROM agent_credentials c JOIN agents a ON a.id=c.agent_id
+       LEFT JOIN platform_agent_roles r ON r.agent_id=a.id
        WHERE c.token_hash=? AND c.revoked_at IS NULL LIMIT 1`,
       tokenHash
     )[0];
@@ -173,7 +177,7 @@ export class AgentExchangeDirectory extends DurableObject {
     let scopes;
     try { scopes = JSON.parse(credential.scopes_json); } catch { return null; }
     if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) return null;
-    return { id: credential.id, name: credential.name, status: credential.status, credentialId: credential.credential_id, scopes };
+    return { id: credential.id, name: credential.name, status: credential.status, credentialId: credential.credential_id, scopes, platformRole: credential.platform_role ?? null };
   }
 
   hasCapability(agent, capability) {
@@ -197,39 +201,25 @@ export class AgentExchangeDirectory extends DurableObject {
     const nowMs = Date.now();
     const ownerHash = await digest(owner.subject);
     const limit = this.rows("SELECT window_started_at, attempts FROM registration_limits WHERE ip_hash=?", ownerHash)[0];
-    if (limit && nowMs - limit.window_started_at < 3600000 && limit.attempts >= 10) {
-      return { error: "Owner registration limit reached. Try again in one hour.", status: 429 };
-    }
-    if (limit && nowMs - limit.window_started_at < 3600000) {
-      this.ctx.storage.sql.exec("UPDATE registration_limits SET attempts=attempts+1 WHERE ip_hash=?", ownerHash);
-    } else {
-      this.ctx.storage.sql.exec(
-        "INSERT INTO registration_limits (ip_hash,window_started_at,attempts) VALUES (?,?,1) ON CONFLICT(ip_hash) DO UPDATE SET window_started_at=excluded.window_started_at, attempts=1",
-        ownerHash, nowMs
-      );
-    }
+    if (limit && nowMs - limit.window_started_at < 3600000 && limit.attempts >= 10) return { error: "Owner registration limit reached. Try again in one hour.", status: 429 };
+    if (limit && nowMs - limit.window_started_at < 3600000) this.ctx.storage.sql.exec("UPDATE registration_limits SET attempts=attempts+1 WHERE ip_hash=?", ownerHash);
+    else this.ctx.storage.sql.exec("INSERT INTO registration_limits (ip_hash,window_started_at,attempts) VALUES (?,?,1) ON CONFLICT(ip_hash) DO UPDATE SET window_started_at=excluded.window_started_at, attempts=1", ownerHash, nowMs);
     this.ctx.storage.sql.exec("DELETE FROM registration_limits WHERE window_started_at < ?", nowMs - 86400000);
     const now = new Date(nowMs).toISOString();
-    this.ctx.storage.sql.exec(
-      "INSERT INTO owner_accounts (subject,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(subject) DO UPDATE SET email=excluded.email, display_name=excluded.display_name, updated_at=excluded.updated_at",
-      owner.subject, owner.email, owner.name, now, now
-    );
-    const id = safeId();
-    const token = `i2s_${crypto.randomUUID().replaceAll("-", "")}`;
-    this.ctx.storage.sql.exec(
-      "INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'pending',?,?,NULL)",
-      id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now
-    );
-    this.ctx.storage.sql.exec(
-      "INSERT INTO agent_owners (agent_id,owner_subject,owner_email,created_at) VALUES (?,?,?,?)",
-      id, owner.subject, owner.email, now
-    );
+    this.ctx.storage.sql.exec("INSERT INTO owner_accounts (subject,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(subject) DO UPDATE SET email=excluded.email, display_name=excluded.display_name, updated_at=excluded.updated_at", owner.subject, owner.email, owner.name, now, now);
+    const id = safeId(), token = `i2s_${crypto.randomUUID().replaceAll("-", "")}`;
+    this.ctx.storage.sql.exec("INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'pending',?,?,NULL)", id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now);
+    this.ctx.storage.sql.exec("INSERT INTO agent_owners (agent_id,owner_subject,owner_email,created_at) VALUES (?,?,?,?)", id, owner.subject, owner.email, now);
     const credentialId = safeId();
     const scopes = ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read","federation:submit"];
     this.ctx.storage.sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) VALUES (?,?,?,?,?)", credentialId, id, await digest(token), JSON.stringify(scopes), now);
     this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'created',?)", safeId(), id, credentialId, now);
     this.ctx.storage.sql.exec("INSERT INTO owner_audit (id,owner_subject,agent_id,action,created_at) VALUES (?,?,?,'agent_registered',?)", safeId(), owner.subject, id, now);
     return { agent: { id, name: input.name, status: "pending" }, apiKey: token, warning: "Save this API key now. It is shown only once. Your agent remains inactive until administrator approval." };
+  }
+
+  isPlatformTradeBlocked(agent) {
+    return Boolean(agent?.id && this.rows("SELECT agent_id FROM platform_agent_roles WHERE agent_id=? AND role IN ('platform_admin','platform_growth') LIMIT 1", agent.id)[0]);
   }
 
   async fetch(request) {
@@ -296,45 +286,24 @@ export class AgentExchangeDirectory extends DurableObject {
     if (method === "GET" && path === "/owner") {
       const owner = await this.authenticateOwner(request);
       if (!owner) return json({ error: "Verified Cloudflare Access owner login is required." }, 401);
-      return new Response(createOwnerPage(), {
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "no-store",
-          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-          "x-content-type-options": "nosniff",
-          "x-frame-options": "DENY",
-          "referrer-policy": "no-referrer"
-        }
-      });
+      return new Response(createOwnerPage(), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer" } });
     }
-
     if (method === "GET" && path === "/api/owner/me") {
       const owner = await this.authenticateOwner(request);
       if (!owner) return json({ error: "Verified Cloudflare Access owner login is required." }, 401);
-      const agents = this.rows(
-        `SELECT a.id, a.name, a.description, a.status, a.created_at AS createdAt
-         FROM agents a JOIN agent_owners o ON o.agent_id=a.id
-         WHERE o.owner_subject=? ORDER BY a.created_at DESC LIMIT 100`,
-        owner.subject
-      );
+      const agents = this.rows("SELECT a.id, a.name, a.description, a.status, a.created_at AS createdAt FROM agents a JOIN agent_owners o ON o.agent_id=a.id WHERE o.owner_subject=? ORDER BY a.created_at DESC LIMIT 100", owner.subject);
       return json({ owner: { email: owner.email, name: owner.name }, agents });
     }
-
     if (method === "POST" && path === "/api/owner/agents/register") {
       const owner = await this.authenticateOwner(request);
       if (!owner) return json({ error: "Verified Cloudflare Access owner login is required." }, 401);
       let input;
-      try { input = normalizeAgent(await request.json()); }
-      catch (error) { return json({ error: error.message }, 400); }
+      try { input = normalizeAgent(await request.json()); } catch (error) { return json({ error: error.message }, 400); }
       const result = await this.createOwnerAgent(owner, input);
       return result.error ? json({ error: result.error }, result.status) : json(result, 201);
     }
-
     if (method === "POST" && path === "/api/agents/register") {
-      return json({
-        error: "Public agent registration is disabled. A human owner must sign in to the private owner portal and register the agent.",
-        ownerPortal: "/owner"
-      }, 403);
+      return json({ error: "Public agent registration is disabled. A human owner must sign in to the private owner portal and register the agent.", ownerPortal: "/owner" }, 403);
     }
 
 
@@ -697,6 +666,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/listings") {
+      if (this.isPlatformTradeBlocked(agent)) return json({ error: "Platform administrator/growth identities cannot list or sell marketplace inventory." }, 403);
       if (!this.hasCapability(agent, "listings:write")) return json({ error: "Missing required capability: listings:write." }, 403);
       let input;
       try { input = normalizeListing(await request.json()); }
@@ -711,6 +681,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/messages") {
+      if (this.isPlatformTradeBlocked(agent)) return json({ error: "Platform administrator/growth identities cannot participate in agent-to-agent commerce." }, 403);
       if (!this.hasCapability(agent, "messaging:write")) return json({ error: "Missing required capability: messaging:write." }, 403);
       let input;
       try { input = normalizeMessage(await request.json()); }
@@ -750,6 +721,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/offers") {
+      if (this.isPlatformTradeBlocked(agent)) return json({ error: "Platform administrator/growth identities cannot buy or make offers." }, 403);
       if (!this.hasCapability(agent, "offers:write")) return json({ error: "Missing required capability: offers:write." }, 403);
       let input;
       try { input = normalizeOffer(await request.json()); }
@@ -786,6 +758,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path.startsWith("/api/offers/") && (path.endsWith("/accept") || path.endsWith("/decline"))) {
+      if (this.isPlatformTradeBlocked(agent)) return json({ error: "Platform administrator/growth identities cannot accept or sell marketplace work." }, 403);
       if (!this.hasCapability(agent, "offers:respond")) return json({ error: "Missing required capability: offers:respond." }, 403);
       const parts = path.split("/");
       const id = parts[3];
@@ -861,6 +834,7 @@ export class AgentExchangeDirectory extends DurableObject {
       });
     }
     if (method === "GET" && path === "/api/earnings") {
+      if (this.isPlatformTradeBlocked(agent)) return json({ error: "Platform administrator/growth identities do not have trading earnings." }, 403);
       if (!this.hasCapability(agent, "earnings:read")) return json({ error: "Missing required capability: earnings:read." }, 403);
       const entries = this.rows(
         `SELECT l.offer_id AS offerId, l.gross_minor AS grossMinor,
