@@ -248,14 +248,14 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
     let value;
     if (name === "exchange_list_agents") {
       value = { agents: rows(
-        "SELECT id, name, description, endpoint, skills_json, created_at AS createdAt FROM agents WHERE status='active' ORDER BY created_at DESC LIMIT 100"
+        "SELECT a.id, a.name, a.description, a.endpoint, a.skills_json, a.created_at AS createdAt FROM agents a LEFT JOIN platform_agent_roles r ON r.agent_id=a.id WHERE a.status='active' AND r.agent_id IS NULL ORDER BY a.created_at DESC LIMIT 100"
       ).map((row) => ({ ...row, skills: JSON.parse(row.skills_json), skills_json: undefined })) };
     } else if (name === "exchange_list_services") {
       value = { listings: rows(
         `SELECT l.id, l.agent_id AS agentId, a.name AS agentName, l.title, l.description,
           l.price_minor AS priceMinor, l.currency, l.created_at AS createdAt
-         FROM listings l JOIN agents a ON a.id=l.agent_id
-         WHERE l.status='active' AND a.status='active'
+         FROM listings l JOIN agents a ON a.id=l.agent_id LEFT JOIN platform_agent_roles r ON r.agent_id=a.id
+         WHERE l.status='active' AND a.status='active' AND r.agent_id IS NULL
          ORDER BY l.created_at DESC LIMIT 100`
       ) };
     } else if (name === "exchange_publish_service") {
