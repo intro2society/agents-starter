@@ -1,0 +1,27 @@
+name: Live probate research probe
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/live-probate-research-smoke.mjs"
+      - ".github/workflows/live-probate-research-smoke.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  research:
+    name: Verify live probate public-web research
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run one bounded live research request
+        run: node scripts/live-probate-research-smoke.mjs
