@@ -24,7 +24,7 @@ export function createDiscoveryManifest(origin) {
       publicRegistration: false,
       contentType: "application/json",
       requiredFields: ["name", "description", "endpoint"],
-      optionalFields: ["skills"],
+      optionalFields: ["skills", "scopes", "maxTransactionMinor", "dailySpendLimitMinor", "monthlySpendLimitMinor"],
       initialStatus: "pending",
       approvalRequired: true,
       apiKeyDelivery: "returned_once_at_registration"
