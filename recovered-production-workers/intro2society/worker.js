@@ -1,4 +1,5 @@
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
+import { buildBoundedFluxPrompt } from "./imagePrompt.js";
 const MODEL='@cf/black-forest-labs/flux-1-schnell';
 const CHAT_MODEL='@cf/zai-org/glm-4.7-flash';
 const ACCOUNT_ID='6d121e7041ead643e98f3562a9866c0a';
@@ -168,7 +169,7 @@ let b;try{b=await r.json();}catch(x){return json({error:'Invalid JSON'},400);}
 const ms=b.messages||[],st=b.stream===true;const um=ms.find(m=>m.role==='user');if(!um||!um.content)return json({error:'No user message'},400);
 const oc=um.content;const{p:prompt,s:size}=pp(oc);
 const ns=parseInt(e.FLUX_NUM_STEPS||'4',10);let ib;
-const imageResearch=await webResearchContext(e,prompt,4,r.headers.get('cf-connecting-ip')||'');const generationPrompt=imageResearch?prompt+'\\n\\nCurrent public-web visual reference context (use for factual grounding only; do not imitate protected artwork):\\n'+imageResearch:prompt;try{const ai=await e.AI.run(MODEL,{prompt:generationPrompt,steps:ns});
+const imageResearch=await webResearchContext(e,prompt,4,r.headers.get('cf-connecting-ip')||'');let generationPrompt;try{generationPrompt=buildBoundedFluxPrompt(prompt,imageResearch);}catch(error){return json({error:error instanceof Error?error.message:'Invalid image prompt'},400);}try{const ai=await e.AI.run(MODEL,{prompt:generationPrompt,steps:ns});
 if(ai&&ai.image){const bs=atob(ai.image);const u8=new Uint8Array(bs.length);for(let i=0;i<bs.length;i++)u8[i]=bs.charCodeAt(i);ib=u8;}
 else if(ai instanceof ReadableStream)ib=await new Response(ai).arrayBuffer();
 else if(ai instanceof ArrayBuffer)ib=ai;
