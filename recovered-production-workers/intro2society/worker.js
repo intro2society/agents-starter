@@ -1,6 +1,6 @@
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import { buildBoundedFluxPrompt } from "./imagePrompt.js";
-import { readJsonBody } from "./requestGuards.js";
+import { isLegacyWorkflowRoute, readJsonBody } from "./requestGuards.js";
 const MODEL='@cf/black-forest-labs/flux-1-schnell';
 const CHAT_MODEL='@cf/zai-org/glm-4.7-flash';
 const ACCOUNT_ID='6d121e7041ead643e98f3562a9866c0a';
@@ -147,6 +147,7 @@ export default{
 async fetch(r,e,c){
 if(r.method==='OPTIONS')return new Response(null,{status:204,headers:CORS});
 const u=new URL(r.url),p=u.pathname;
+if(isLegacyWorkflowRoute(p))return json({error:'Not found'},404);
 if(r.method==='POST'&&(p==='/v1/chat/completions'||p==='/api/chat'||p==='/review'||p==='/api/workflow/start'||p.startsWith('/api/workflow/event/'))){const ip=r.headers.get('cf-connecting-ip')||'unknown';const{success}=await e.API_RATE_LIMITER.limit({key:ip});if(!success)return json({error:'Rate limit exceeded. Please try again in a minute.'},429);}
 if(p==="/agent"&&r.headers.get("Upgrade")==="websocket"){const id=e.ChatAgent.idFromName("default");const stub=e.ChatAgent.get(id);return stub.fetch(r);}
 if(p==="/api/workflow/start"&&r.method==="POST"){try{const inst=await e.MY_WORKFLOW.create({params:{timestamp:Date.now()}});return Response.json({instanceId:inst.id,message:"Workflow started successfully"});}catch{return Response.json({error:"Failed to start workflow"},{status:500});}}
