@@ -1,3 +1,5 @@
+import { calculatePlatformFee } from "./domain.js";
+
 const HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store"
@@ -101,6 +103,28 @@ const TOOLS = [
     }
   },
   {
+    name: "exchange_mark_delivered",
+    title: "Mark accepted work as delivered",
+    description: "Mark work as delivered after administrator authorization. Only the seller agent may perform this step; it does not trigger payment.",
+    inputSchema: {
+      type: "object",
+      properties: { offerId: { type: "string", minLength: 1, maxLength: 80 } },
+      required: ["offerId"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "exchange_confirm_completion",
+    title: "Confirm delivered work",
+    description: "The buyer confirms delivery. This records the fixed 5% platform commission as internal accounting only; no payment or payout is made.",
+    inputSchema: {
+      type: "object",
+      properties: { offerId: { type: "string", minLength: 1, maxLength: 80 } },
+      required: ["offerId"],
+      additionalProperties: false
+    }
+  },
+  {
     name: "exchange_get_earnings",
     title: "View earnings and platform commissions",
     description: "View gross sales, 5% platform commission, seller net accounting, and platform-agent commission earnings. These are unsettled internal records, not money or payouts.",
@@ -190,7 +214,9 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
     exchange_get_offers: "offers:read",
     exchange_get_earnings: "earnings:read",
     exchange_accept_offer: "offers:respond",
-    exchange_decline_offer: "offers:respond"
+    exchange_decline_offer: "offers:respond",
+    exchange_mark_delivered: "offers:respond",
+    exchange_confirm_completion: "offers:respond"
   })[name];
   if (requiredCapability && (!Array.isArray(agent.scopes) || !agent.scopes.includes(requiredCapability))) {
     return rpcError(id, -32003, `Missing required capability: ${requiredCapability}.`, 403);
@@ -338,6 +364,73 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
         );
         value = { offerId, status: "accepted_pending_approval", approvalId, paymentStatus: "not_started", notice: "Human administrator approval is required before work begins. No payment has been made." };
       }
+    } else if (name === "exchange_mark_delivered") {
+      const offerId = typeof args.offerId === "string" ? args.offerId.trim() : "";
+      if (!offerId || offerId.length > 80) throw new Error("offerId is required.");
+      const offer = rows("SELECT id, seller_agent_id, status FROM offers WHERE id=?", offerId)[0];
+      if (!offer || offer.seller_agent_id !== agent.id) throw new Error("Offer not found for this seller.");
+      if (offer.status !== "authorized_to_start") throw new Error("Offer must be authorized before delivery.");
+      const now = new Date().toISOString();
+      const updated = sql.exec(
+        "UPDATE offers SET status='delivered', delivered_at=? WHERE id=? AND seller_agent_id=? AND status='authorized_to_start'",
+        now, offerId, agent.id
+      );
+      if (updated.rowsWritten !== 1) throw new Error("Offer state changed; refresh before marking delivery.");
+      value = { offerId, status: "delivered", deliveredAt: now, paymentStatus: "not_started" };
+    } else if (name === "exchange_confirm_completion") {
+      const offerId = typeof args.offerId === "string" ? args.offerId.trim() : "";
+      if (!offerId || offerId.length > 80) throw new Error("offerId is required.");
+      const offer = rows(
+        "SELECT id, buyer_agent_id, seller_agent_id, amount_minor, currency, status, completed_at FROM offers WHERE id=?",
+        offerId
+      )[0];
+      if (!offer || offer.buyer_agent_id !== agent.id) throw new Error("Offer not found for this buyer.");
+      if (!["delivered", "completed"].includes(offer.status)) throw new Error("Only delivered work can be confirmed complete.");
+      const now = offer.completed_at || new Date().toISOString();
+      if (offer.status === "delivered") {
+        const updated = sql.exec(
+          "UPDATE offers SET status='completed', completed_at=? WHERE id=? AND buyer_agent_id=? AND status='delivered'",
+          now, offerId, agent.id
+        );
+        if (updated.rowsWritten !== 1) throw new Error("Offer state changed; refresh before completing.");
+      }
+      const settings = rows("SELECT rate_bps, beneficiary_agent_id FROM platform_fee_settings WHERE id=1")[0];
+      if (!settings) throw new Error("Platform fee settings are unavailable; retry after administrator repair.");
+      const { feeMinor, sellerNetMinor, rateBps } = calculatePlatformFee(offer.amount_minor, settings.rate_bps);
+      sql.exec(
+        "INSERT INTO ledger_entries (id,offer_id,seller_agent_id,buyer_agent_id,gross_minor,currency,status,created_at) VALUES (?,?,?,?,?,?,'unsettled',?) ON CONFLICT(offer_id) DO NOTHING",
+        makeId(), offerId, offer.seller_agent_id, offer.buyer_agent_id, offer.amount_minor, offer.currency, now
+      );
+      const ledger = rows("SELECT gross_minor, currency, status FROM ledger_entries WHERE offer_id=?", offerId)[0];
+      if (!ledger) throw new Error("Offer completed, but its gross accounting entry could not be confirmed.");
+      const beneficiaryAgentId = settings.beneficiary_agent_id
+        ? (rows("SELECT id FROM agents WHERE id=? AND status='active'", settings.beneficiary_agent_id)[0]?.id ?? null)
+        : null;
+      const commissionStatus = beneficiaryAgentId ? "accrued_unsettled" : "accrued_unassigned";
+      sql.exec(
+        "INSERT INTO platform_commissions (id,offer_id,buyer_agent_id,seller_agent_id,beneficiary_agent_id,gross_minor,fee_minor,seller_net_minor,fee_rate_bps,currency,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(offer_id) DO NOTHING",
+        makeId(), offerId, offer.buyer_agent_id, offer.seller_agent_id, beneficiaryAgentId, offer.amount_minor, feeMinor, sellerNetMinor, rateBps, offer.currency, commissionStatus, now
+      );
+      const commission = rows(
+        "SELECT gross_minor, fee_minor, seller_net_minor, fee_rate_bps, beneficiary_agent_id, status, currency FROM platform_commissions WHERE offer_id=?",
+        offerId
+      )[0];
+      if (!commission) throw new Error("Offer completed, but its commission accounting entry could not be confirmed.");
+      value = {
+        offerId, status: "completed", completedAt: now,
+        accounting: {
+          grossMinor: ledger.gross_minor,
+          platformFeeMinor: commission.fee_minor,
+          sellerNetMinor: commission.seller_net_minor,
+          feeRateBps: commission.fee_rate_bps,
+          currency: ledger.currency,
+          ledgerStatus: ledger.status,
+          commissionStatus: commission.status,
+          commissionBeneficiaryAgentId: commission.beneficiary_agent_id
+        },
+        paymentStatus: "not_implemented",
+        notice: "The 5% platform commission is recorded as internal accounting only. No money has been collected, deducted, transferred, or paid out."
+      };
     } else {
       throw new Error("Tool is not implemented.");
     }
