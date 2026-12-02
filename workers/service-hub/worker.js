@@ -3,6 +3,9 @@ export function resolveService(pathname, hostname = "theintro2society.org") {
     return "PROBATE_SCRAPER";
   }
   if (hostname !== "theintro2society.org") return null;
+  if (pathname === "/exchange" || pathname === "/exchange/" || pathname.startsWith("/exchange/")) {
+    return "AGENT_EXCHANGE";
+  }
   if (pathname === "/probate" || pathname === "/probate/") {
     return "PROBATE_PORTAL";
   }
@@ -17,10 +20,33 @@ export function resolveService(pathname, hostname = "theintro2society.org") {
   if (pathname === "/api/probate-search") {
     return "AGENT_STARTER";
   }
-  if (pathname === "/api/probate-directory") {
-    return "PROBATE_SCRAPER";
-  }
   return null;
+}
+
+export function rewriteExchangeHtml(html) {
+  return html
+    .replaceAll('href="/api/', 'href="/exchange/api/')
+    .replaceAll('href="/.well-known/', 'href="/exchange/.well-known/')
+    .replaceAll('href="/mcp"', 'href="/exchange/mcp"')
+    .replaceAll('href="/a2a/', 'href="/exchange/a2a/')
+    .replaceAll('href="/admin"', 'href="/exchange/admin"')
+    .replaceAll('href="/"', 'href="/exchange/"')
+    .replaceAll('fetch("/api/', 'fetch("/exchange/api/')
+    .replaceAll('api("/api/', 'api("/exchange/api/');
+}
+
+function createForwardedRequest(request, bindingName, requestId) {
+  const headers = new Headers(request.headers);
+  headers.set("X-Request-Id", requestId);
+  let targetUrl = request.url;
+  if (bindingName === "AGENT_EXCHANGE") {
+    const url = new URL(request.url);
+    const suffix = url.pathname.slice("/exchange".length);
+    url.pathname = suffix || "/";
+    targetUrl = url.toString();
+  }
+  const withRequestId = new Request(request, { headers });
+  return targetUrl === request.url ? withRequestId : new Request(targetUrl, withRequestId);
 }
 
 async function checkService(binding, request) {
@@ -49,7 +75,7 @@ export default {
       return Response.json({
         ok: true,
         service: "intro2society-service-hub",
-        routing: ["probate", "blackboard", "probate-search", "probate-scraper"]
+        routing: ["agent-exchange", "probate", "blackboard", "probate-search", "probate-scraper"]
       }, {
         headers: { "Cache-Control": "no-store" }
       });
@@ -69,6 +95,10 @@ export default {
           new Request("https://internal.invalid/api/health")
         ),
         checkService(
+          env.AGENT_EXCHANGE,
+          new Request("https://internal.invalid/api/health")
+        ),
+        checkService(
           env.PROBATE_PORTAL,
           new Request("https://internal.invalid/probate")
         ),
@@ -84,9 +114,10 @@ export default {
 
       const services = {
         agentStarter: checks[0],
-        probatePortal: checks[1],
-        communityBlackboard: checks[2],
-        probateScraper: checks[3]
+        agentExchange: checks[1],
+        probatePortal: checks[2],
+        communityBlackboard: checks[3],
+        probateScraper: checks[4]
       };
       const ok = Object.values(services).every((result) => result.ok);
 
@@ -103,10 +134,6 @@ export default {
       });
     }
 
-    if (url.pathname === "/api/probate-directory" && request.method !== "GET") {
-      return new Response("Method not allowed", { status: 405, headers: { Allow: "GET" } });
-    }
-
     const bindingName = resolveService(url.pathname, url.hostname);
     if (!bindingName) {
       return new Response("Not found", { status: 404 });
@@ -120,16 +147,20 @@ export default {
     const requestId = crypto.randomUUID();
     const startedAt = Date.now();
     try {
-      const forwardedHeaders = new Headers(request.headers);
-      forwardedHeaders.set("X-Request-Id", requestId);
-      const forwardedRequest = url.pathname === "/api/probate-directory"
-        ? new Request(new URL("/api/states", request.url), { headers: forwardedHeaders })
-        : new Request(request, { headers: forwardedHeaders });
+      const forwardedRequest = createForwardedRequest(request, bindingName, requestId);
       const response = await service.fetch(forwardedRequest);
       const durationMs = Date.now() - startedAt;
       const headers = new Headers(response.headers);
       headers.set("X-Intro2Society-Gateway", "service-hub");
       headers.set("X-Request-Id", requestId);
+      let responseBody = response.body;
+      if (bindingName === "AGENT_EXCHANGE" && (headers.get("content-type") || "").includes("text/html")) {
+        const html = rewriteExchangeHtml(await response.text());
+        responseBody = html;
+        headers.delete("content-length");
+        headers.delete("content-md5");
+        headers.delete("etag");
+      }
       console.log(JSON.stringify({
         event: "service_forward",
         requestId,
@@ -139,7 +170,7 @@ export default {
         status: response.status,
         durationMs
       }));
-      return new Response(response.body, {
+      return new Response(responseBody, {
         status: response.status,
         statusText: response.statusText,
         headers
