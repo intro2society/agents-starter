@@ -104,4 +104,17 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
 
   const adminAudit = await fetch(`${base}/api/admin/platform-fee/audit`);
   assert.equal(adminAudit.status, 401);
+
+  const investmentEvidence = await fetch(`${base}/api/admin/investment-evidence/comparables?itemFingerprint=sample-item`);
+  assert.equal(investmentEvidence.status, 401);
+
+  const investmentEvidenceAudit = await fetch(`${base}/api/admin/investment-evidence/audit`);
+  assert.equal(investmentEvidenceAudit.status, 401);
+
+  const investmentScreen = await fetch(`${base}/api/admin/investment-screen`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ proposal: { purpose: "resale" } })
+  });
+  assert.equal(investmentScreen.status, 401);
 });
