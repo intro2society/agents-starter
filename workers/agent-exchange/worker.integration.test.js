@@ -203,6 +203,119 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
   assert.equal(screeningHistory.status, 200);
   assert.equal((await screeningHistory.json()).screenings.length, 1);
 
+  const investmentProposal = {
+    purpose: "resale",
+    currency: "USD",
+    itemFingerprint,
+    purchasePriceMinor: 8000,
+    expectedHoldingDays: 30,
+    comparableSales: evidenceIds.map((evidenceId) => ({ evidenceId }))
+  };
+  const registration = await fetch(`${base}/api/agents/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "CREAMMsoda116",
+      description: "Synthetic local integration-test agent.",
+      endpoint: "https://creammsoda.example/a2a",
+      skills: ["resale screening"]
+    })
+  });
+  assert.equal(registration.status, 201);
+  const registeredAgent = await registration.json();
+  assert.equal(registeredAgent.agent.status, "pending");
+
+  const agentAuth = { Authorization: `Bearer ${registeredAgent.apiKey}`, "Content-Type": "application/json" };
+  const pendingScreen = await fetch(`${base}/api/investment/screen`, {
+    method: "POST",
+    headers: agentAuth,
+    body: JSON.stringify({ proposal: investmentProposal })
+  });
+  assert.equal(pendingScreen.status, 401);
+
+  const approveAgent = await fetch(`${base}/api/admin/agents/${registeredAgent.agent.id}/approve`, {
+    method: "POST",
+    headers: { Authorization: adminHeaders.Authorization }
+  });
+  assert.equal(approveAgent.status, 200);
+  assert.equal((await approveAgent.json()).approved, true);
+
+  const disabledScreen = await fetch(`${base}/api/investment/screen`, {
+    method: "POST",
+    headers: agentAuth,
+    body: JSON.stringify({ proposal: investmentProposal })
+  });
+  assert.equal(disabledScreen.status, 403);
+
+  const missingConfirmation = await fetch(`${base}/api/admin/agents/${registeredAgent.agent.id}/investment-screening`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({ confirmation: "yes" })
+  });
+  assert.equal(missingConfirmation.status, 400);
+
+  const enableScreening = await fetch(`${base}/api/admin/agents/${registeredAgent.agent.id}/investment-screening`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({ confirmation: "ENABLE INVESTMENT SCREENING FOR CREAMMsoda116" })
+  });
+  assert.equal(enableScreening.status, 200);
+  assert.equal((await enableScreening.json()).capability, "investment:screen");
+
+  const agentScreen = await fetch(`${base}/api/investment/screen`, {
+    method: "POST",
+    headers: agentAuth,
+    body: JSON.stringify({ proposal: investmentProposal })
+  });
+  assert.equal(agentScreen.status, 200);
+  const agentScreenBody = await agentScreen.json();
+  assert.equal(agentScreenBody.result.eligible, true);
+  assert.equal(agentScreenBody.execution, "disabled");
+
+  const otherRegistration = await fetch(`${base}/api/agents/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "OtherTestAgent",
+      description: "Synthetic local integration-test agent.",
+      endpoint: "https://other-agent.example/a2a",
+      skills: ["general"]
+    })
+  });
+  assert.equal(otherRegistration.status, 201);
+  const otherAgent = await otherRegistration.json();
+  const approveOther = await fetch(`${base}/api/admin/agents/${otherAgent.agent.id}/approve`, {
+    method: "POST",
+    headers: { Authorization: adminHeaders.Authorization }
+  });
+  assert.equal(approveOther.status, 200);
+  const otherScreen = await fetch(`${base}/api/investment/screen`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${otherAgent.apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ proposal: investmentProposal })
+  });
+  assert.equal(otherScreen.status, 403);
+
+  const wrongAgentGrant = await fetch(`${base}/api/admin/agents/${otherAgent.agent.id}/investment-screening`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({ confirmation: "ENABLE INVESTMENT SCREENING FOR CREAMMsoda116" })
+  });
+  assert.equal(wrongAgentGrant.status, 403);
+
+  const revokeAgentCapability = await fetch(`${base}/api/admin/agents/${registeredAgent.agent.id}/investment-screening/revoke`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({ confirmation: "REVOKE INVESTMENT SCREENING FOR CREAMMsoda116" })
+  });
+  assert.equal(revokeAgentCapability.status, 200);
+  const agentScreenAfterRevoke = await fetch(`${base}/api/investment/screen`, {
+    method: "POST",
+    headers: agentAuth,
+    body: JSON.stringify({ proposal: investmentProposal })
+  });
+  assert.equal(agentScreenAfterRevoke.status, 403);
+
   const revoke = await fetch(`${base}/api/admin/investment-evidence/comparables/${evidenceIds[0]}/revoke`, {
     method: "POST",
     headers: adminHeaders,
