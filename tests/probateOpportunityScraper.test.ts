@@ -49,7 +49,11 @@ test("states endpoint exposes exactly 50 official judiciary starting points", as
   );
 
   assert.equal(response.status, 200);
-  const states = await response.json();
+  const states = (await response.json()) as Array<{
+    state: string;
+    code: string;
+    officialCourt: string;
+  }>;
   assert.equal(states.length, 50);
   assert.deepEqual(states.find((state) => state.code === "NY"), {
     state: "New York",
