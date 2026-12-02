@@ -1,12 +1,8 @@
 import "./styles.css";
 import { createRoot } from "react-dom/client";
-import { lazy, Suspense, useEffect, useState } from "react";
-
-const App = lazy(() => import("./app"));
-const ProbateSearch = lazy(async () => {
-  const module = await import("./probateSearch");
-  return { default: module.ProbateSearch };
-});
+import { useEffect, useState } from "react";
+import App from "./app";
+import { ProbateSearch } from "./probateSearch";
 
 type Page = "home" | "workspace" | "probate";
 type Listing = {
@@ -23,7 +19,7 @@ type InstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 };
 
-const EXCHANGE = "https://exchange.theintro2society.org";
+const EXCHANGE = "/exchange";
 
 function SiteHeader({
   page,
@@ -186,23 +182,11 @@ function Site() {
     setInstallPrompt(null);
   };
 
-  if (page === "probate") {
-    return (
-      <Suspense fallback={<div className="min-h-screen bg-[#10110f] p-8 text-sm text-white/60">Loading probate research…</div>}>
-        <ProbateSearch />
-      </Suspense>
-    );
-  }
+  if (page === "probate") return <ProbateSearch />;
   return (
     <div className="min-h-screen bg-[#10110f]">
       <SiteHeader page={page} onNavigate={setPage} onInstall={install} canInstall={Boolean(installPrompt)} />
-      {page === "home" ? <PlatformHome onNavigate={setPage} /> : (
-        <div className="min-h-[calc(100vh-66px)]">
-          <Suspense fallback={<div className="flex min-h-[calc(100vh-66px)] items-center justify-center text-sm text-white/60">Loading AI workspace…</div>}>
-            <App />
-          </Suspense>
-        </div>
-      )}
+      {page === "home" ? <PlatformHome onNavigate={setPage} /> : <div className="min-h-[calc(100vh-66px)]"><App /></div>}
       <MobileNav page={page} onNavigate={setPage} />
     </div>
   );
