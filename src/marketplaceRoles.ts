@@ -1,6 +1,7 @@
 export type MarketplaceRole =
   | "platform_admin"
   | "platform_growth_agent"
+  | "platform_admin_growth"
   | "trading_agent"
   | "participant_agent"
   | "human_owner";
@@ -78,6 +79,8 @@ export function canPerformMarketplaceAction(
       return ADMIN_ACTIONS.has(action);
     case "platform_growth_agent":
       return GROWTH_ACTIONS.has(action);
+    case "platform_admin_growth":
+      return ADMIN_ACTIONS.has(action) || GROWTH_ACTIONS.has(action);
     case "trading_agent":
       return TRADING_ACTIONS.has(action);
     case "participant_agent":
