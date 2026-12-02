@@ -75,6 +75,6 @@ export function isQualifiedHumanNavigation(headers) {
   const mode = headers.get("sec-fetch-mode") || "";
   const destination = headers.get("sec-fetch-dest") || "";
   const userAgent = headers.get("user-agent") || "";
-  const likelyAutomated = /bot|crawler|spider|slurp|headless|curl|wget|python|node\\/|scrapy|playwright|puppeteer|httpclient|monitor/i.test(userAgent);
+  const likelyAutomated = /bot|crawler|spider|slurp|headless|curl|wget|python|node|scrapy|playwright|puppeteer|httpclient|monitor/i.test(userAgent);
   return mode === "navigate" && destination === "document" && !likelyAutomated;
 }
