@@ -6,7 +6,7 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "observability": { "enabled": true },
-  "vars": { "ALLOWED_ORIGIN": "https://theintro2society.org" },
+  "vars": { "ALLOWED_ORIGIN": "https://theintro2society.org", "ACCESS_ISSUER": "https://intro2society.cloudflareaccess.com" },
   "durable_objects": {
     "bindings": [
       { "name": "DIRECTORY", "class_name": "AgentExchangeDirectory" }
