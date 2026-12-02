@@ -106,6 +106,31 @@ test("research measures the request limit in UTF-8 bytes, not characters", async
   assert.equal(called, false);
 });
 
+test("research cancels an oversized streamed body without reading further chunks", async () => {
+  let cancelCalled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(new Uint8Array(8193));
+    },
+    cancel() {
+      cancelCalled = true;
+    }
+  });
+  const response = await worker.fetch(
+    new Request("https://scraper.example/api/research", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: stream,
+      // Node's Request implementation requires duplex for a streaming body.
+      duplex: "half"
+    } as RequestInit),
+    { AGENT_STARTER: { research: async () => ({ sources: [] }) } }
+  );
+
+  assert.equal(response.status, 413);
+  assert.equal(cancelCalled, true);
+});
+
 test("research rejects invalid state input before calling the private RPC", async () => {
   let called = false;
   const response = await worker.fetch(
