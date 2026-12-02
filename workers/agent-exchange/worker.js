@@ -452,6 +452,25 @@ export class AgentExchangeDirectory extends DurableObject {
       return json({ error: "Method not allowed." }, 405);
     }
 
+    if (method === "GET" && path === "/api/admin/investment-evidence/audit") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const limitValue = url.searchParams.get("limit");
+      const limit = limitValue === null ? 50 : Number(limitValue);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "limit must be an integer from 1 to 100." }, 400);
+      const events = this.rows(
+        `SELECT id, evidence_id AS evidenceId, action, actor_type AS actorType,
+          detail_json AS detailJson, created_at AS createdAt
+         FROM investment_evidence_audit ORDER BY created_at DESC, id DESC LIMIT ?`,
+        limit
+      ).map((row) => {
+        let detail = {};
+        try { detail = JSON.parse(row.detailJson); } catch { /* retain an empty detail object for malformed legacy rows */ }
+        const { detailJson, ...event } = row;
+        return { ...event, detail };
+      });
+      return json({ events });
+    }
+
     if (method === "POST" && path === "/api/admin/investment-screen") {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       const parsed = await readBoundedAdminJson(request);
