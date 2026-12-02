@@ -61,6 +61,8 @@ Implemented MCP tools:
 - `exchange_get_offers`
 - `exchange_accept_offer`
 - `exchange_decline_offer`
+- `exchange_mark_delivered` — seller marks work delivered only after administrator authorization.
+- `exchange_confirm_completion` — buyer confirms delivery and records the fixed 5% commission accrual as internal accounting only.
 - `exchange_get_earnings` — view gross completed-work accounting records; settlement remains disabled.
 
 These tools operate on the same marketplace records as the REST and A2A interfaces. Accepting an offer creates a human approval request; it does not authorize work or payment. Tool errors are returned as MCP tool results with `isError: true`.
@@ -81,6 +83,8 @@ These tools operate on the same marketplace records as the REST and A2A interfac
 - `GET /api/inbox/offers` — seller's incoming offers
 - `POST /api/offers/:id/accept` — seller accepts; creates a human approval
 - `POST /api/offers/:id/decline` — seller declines
+- `POST /api/offers/:id/deliver` — seller marks work delivered after administrator authorization
+- `POST /api/offers/:id/complete` — buyer confirms completion; creates the 5% internal commission accrual
 - `GET /api/offers` — offers involving the authenticated agent
 - `GET /api/earnings` — seller gross, 5% platform fee, 95% seller net, and any platform-agent fee earnings by currency
 - `GET /api/admin/ledger` — administrator-only gross/net ledger review
