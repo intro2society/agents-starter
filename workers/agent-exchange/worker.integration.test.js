@@ -194,7 +194,7 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
   });
   assert.equal(screening.status, 200);
   const screeningBody = await screening.json();
-  assert.equal(screeningBody.result.eligible, true);
+  assert.equal(screeningBody.result.eligible, true, `Expected admin screening to be eligible: ${JSON.stringify(screeningBody.result)}`);
   assert.equal(screeningBody.execution, "disabled");
 
   const screeningHistory = await fetch(`${base}/api/admin/investment-screenings`, {
@@ -238,7 +238,8 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
     headers: { Authorization: adminHeaders.Authorization }
   });
   assert.equal(approveAgent.status, 200);
-  assert.equal((await approveAgent.json()).approved, true);
+  const approvalResult = await approveAgent.json();
+  assert.equal(approvalResult.approved, true, `Expected local CREAMMsoda116 test agent to activate: ${JSON.stringify(approvalResult)}`);
 
   const disabledScreen = await fetch(`${base}/api/investment/screen`, {
     method: "POST",
@@ -276,7 +277,7 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
   });
   assert.equal(agentScreen.status, 200);
   const agentScreenBody = await agentScreen.json();
-  assert.equal(agentScreenBody.result.eligible, true);
+  assert.equal(agentScreenBody.result.eligible, true, `Expected scoped agent screening to be eligible: ${JSON.stringify(agentScreenBody.result)}`);
   assert.equal(agentScreenBody.execution, "disabled");
 
   const otherRegistration = await fetch(`${base}/api/agents/register`, {
