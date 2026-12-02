@@ -6,6 +6,9 @@ export function resolveService(pathname, hostname = "theintro2society.org") {
   if (pathname === "/exchange" || pathname === "/exchange/" || pathname.startsWith("/exchange/")) {
     return "AGENT_EXCHANGE";
   }
+  if (pathname === "/growth" || pathname === "/growth/" || pathname.startsWith("/growth/")) {
+    return "PLATFORM_GROWTH";
+  }
   if (pathname === "/probate" || pathname === "/probate/") {
     return "PROBATE_PORTAL";
   }
@@ -47,6 +50,11 @@ export function createForwardedRequest(request, bindingName, requestId) {
     const suffix = url.pathname.slice("/exchange".length);
     url.pathname = suffix || "/";
     targetUrl = url.toString();
+  } else if (bindingName === "PLATFORM_GROWTH") {
+    const url = new URL(request.url);
+    const suffix = url.pathname.slice("/growth".length);
+    url.pathname = suffix || "/";
+    targetUrl = url.toString();
   } else if (new URL(request.url).pathname === "/api/probate-directory") {
     targetUrl = new URL("/api/states", request.url).toString();
   }
@@ -80,7 +88,7 @@ export default {
       return Response.json({
         ok: true,
         service: "intro2society-service-hub",
-        routing: ["agent-exchange", "probate", "blackboard", "probate-search", "probate-scraper"]
+        routing: ["agent-exchange", "platform-growth", "probate", "blackboard", "probate-search", "probate-scraper"]
       }, {
         headers: { "Cache-Control": "no-store" }
       });
@@ -104,6 +112,10 @@ export default {
           new Request("https://internal.invalid/api/health")
         ),
         checkService(
+          env.PLATFORM_GROWTH,
+          new Request("https://internal.invalid/health")
+        ),
+        checkService(
           env.PROBATE_PORTAL,
           new Request("https://internal.invalid/probate")
         ),
@@ -120,9 +132,10 @@ export default {
       const services = {
         agentStarter: checks[0],
         agentExchange: checks[1],
-        probatePortal: checks[2],
-        communityBlackboard: checks[3],
-        probateScraper: checks[4]
+        platformGrowth: checks[2],
+        probatePortal: checks[3],
+        communityBlackboard: checks[4],
+        probateScraper: checks[5]
       };
       const ok = Object.values(services).every((result) => result.ok);
 
