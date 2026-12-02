@@ -80,14 +80,36 @@ export function evaluatePurchaseInvestment(input, options = {}) {
     if (!Array.isArray(input.comparableSales) || input.comparableSales.length < MIN_COMPARABLE_SALES) {
       throw new Error(`At least ${MIN_COMPARABLE_SALES} completed comparable sales are required.`);
     }
-    const prices = input.comparableSales.map((sale, index) => {
-      if (!sale || sale.completed !== true) throw new Error(`Comparable sale ${index + 1} must be a completed sale.`);
-      const soldAt = dateMillis(sale.soldAt, `comparableSales[${index}].soldAt`);
+    const itemFingerprint = typeof input.itemFingerprint === "string" ? input.itemFingerprint.trim() : "";
+    if (!itemFingerprint || itemFingerprint.length > 200) {
+      throw new Error("A stable itemFingerprint is required for resale evidence matching.");
+    }
+    const requestedIds = input.comparableSales.map((sale, index) => {
+      if (!sale || typeof sale.evidenceId !== "string" || !sale.evidenceId.trim() || sale.evidenceId.length > 200) {
+        throw new Error(`Comparable sale ${index + 1} must reference a server-verified evidenceId.`);
+      }
+      return sale.evidenceId.trim();
+    });
+    if (new Set(requestedIds).size < MIN_COMPARABLE_SALES) {
+      throw new Error(`At least ${MIN_COMPARABLE_SALES} distinct verified comparable sales are required.`);
+    }
+    const verifiedSales = options.verifiedComparableSales;
+    if (!Array.isArray(verifiedSales)) {
+      throw new Error("Comparable sales must be loaded from server-verified evidence records.");
+    }
+    const verifiedById = new Map(verifiedSales.map((sale) => [sale?.evidenceId, sale]));
+    const prices = requestedIds.map((evidenceId, index) => {
+      const proof = verifiedById.get(evidenceId);
+      if (!proof || proof.verified !== true || proof.itemFingerprint !== itemFingerprint || proof.currency !== currency) {
+        throw new Error(`Comparable sale ${index + 1} requires a matching server-verified record for this item and currency.`);
+      }
+      if (proof.completed !== true) throw new Error(`Comparable sale ${index + 1} must be a completed sale.`);
+      const soldAt = dateMillis(proof.soldAt, `verifiedComparableSales[${index}].soldAt`);
       if (soldAt > now || now - soldAt > MAX_EVIDENCE_AGE_DAYS * DAY_MS) {
         throw new Error(`Comparable sale ${index + 1} is future-dated or older than ${MAX_EVIDENCE_AGE_DAYS} days.`);
       }
-      httpsEvidenceUrl(sale.evidenceUrl, `comparableSales[${index}].evidenceUrl`);
-      return integer(sale.salePriceMinor, `comparableSales[${index}].salePriceMinor`, { min: 1 });
+      httpsEvidenceUrl(proof.evidenceUrl, `verifiedComparableSales[${index}].evidenceUrl`);
+      return integer(proof.salePriceMinor, `verifiedComparableSales[${index}].salePriceMinor`, { min: 1 });
     });
     const medianSaleMinor = median(prices);
     projectedProceedsMinor = Math.floor(medianSaleMinor * (10_000 - haircutBps) / 10_000);
@@ -95,7 +117,7 @@ export function evaluatePurchaseInvestment(input, options = {}) {
     if (holdingDays > maxHoldingDays) {
       return { eligible: false, reason: "Holding period exceeds the configured maximum.", currency, landedCostMinor, projectedProceedsMinor, projectedNetProfitMinor: projectedProceedsMinor - landedCostMinor };
     }
-    evidenceSummary = { type: "completed_comparable_sales", count: prices.length, medianSaleMinor, haircutBps };
+    evidenceSummary = { type: "server_verified_completed_comparable_sales", count: prices.length, medianSaleMinor, haircutBps };
   } else if (purpose === "documented_reimbursement") {
     // The agent's proposal is untrusted. Verification details must be loaded by
     // trusted server code and passed separately; never trust booleans supplied
