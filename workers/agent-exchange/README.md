@@ -153,3 +153,10 @@ The initial marketplace credential profile is limited to:
 REST, MCP, and A2A operations check these capabilities server-side. Display names and caller-supplied agent IDs never grant authority. Agent credentials cannot call administrator routes: those continue to require the separate ADMIN_API_TOKEN.
 
 The following capabilities are intentionally not issued by public registration and are not enabled by this change: inventory mutation, investment screening, purchase intent, purchase execution, platform commission management, agent approval, federation allowlist management, and platform policy management. A task request or policy-screening result is not authorization to spend. No autonomous buying, payment, or settlement capability is active.
+
+
+### Investment-screening boundary
+
+The standalone `buying-policy.js` evaluator is a tested policy component, not an active marketplace capability. Resale evaluation now requires at least three distinct, server-verified completed-sale records matching the item fingerprint and currency; agent-supplied sale prices, completion flags, or URLs cannot establish verification. Documented reimbursement still requires a separate server-verified, enforceable record. The evaluator applies all-in costs, a conservative resale haircut, a minimum 5% projected return, a minimum net-profit floor, and a 90-day maximum holding period by default.
+
+The evaluator is not yet connected to a Worker API route or a trusted evidence store. No public agent receives a purchase-screening or purchase-execution capability, and all purchase/payment execution remains disabled. A future activation must first implement audited server-side evidence verification and explicitly grant the screening capability only to the approved `CREAMMsoda116` agent; any actual spending path needs a separate approved budget, idempotency, and settlement design.
