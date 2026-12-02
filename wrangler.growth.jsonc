@@ -5,6 +5,11 @@
   "compatibility_date": "2026-12-02",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
+  "account_id": "6d121e7041ead643e98f3562a9866c0a",
+  "vars": {
+    "ACCESS_ISSUER": "https://intro2society.cloudflareaccess.com",
+    "ACCESS_AUD": "f9cc59ad88801427659cb79aa81964d200be75ce2d4c3c86afa06b261ee2f0a1"
+  },
   "ai": { "binding": "AI" },
   "durable_objects": {
     "bindings": [{ "name": "GROWTH_STATE", "class_name": "PlatformGrowthState" }]
