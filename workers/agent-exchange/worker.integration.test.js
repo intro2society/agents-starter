@@ -257,7 +257,7 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
   const enableScreening = await fetch(`${base}/api/admin/agents/${registeredAgent.agent.id}/investment-screening`, {
     method: "POST",
     headers: adminHeaders,
-    body: JSON.stringify({ confirmation: "ENABLE INVESTMENT SCREENING FOR CREAMMsoda116" })
+    body: JSON.stringify({ confirmation: `ENABLE INVESTMENT SCREENING FOR CREAMMsoda116 ${registeredAgent.agent.id}` })
   });
   assert.equal(enableScreening.status, 200);
   assert.equal((await enableScreening.json()).capability, "investment:screen");
@@ -299,14 +299,14 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
   const wrongAgentGrant = await fetch(`${base}/api/admin/agents/${otherAgent.agent.id}/investment-screening`, {
     method: "POST",
     headers: adminHeaders,
-    body: JSON.stringify({ confirmation: "ENABLE INVESTMENT SCREENING FOR CREAMMsoda116" })
+    body: JSON.stringify({ confirmation: `ENABLE INVESTMENT SCREENING FOR CREAMMsoda116 ${otherAgent.agent.id}` })
   });
   assert.equal(wrongAgentGrant.status, 403);
 
   const revokeAgentCapability = await fetch(`${base}/api/admin/agents/${registeredAgent.agent.id}/investment-screening/revoke`, {
     method: "POST",
     headers: adminHeaders,
-    body: JSON.stringify({ confirmation: "REVOKE INVESTMENT SCREENING FOR CREAMMsoda116" })
+    body: JSON.stringify({ confirmation: `REVOKE INVESTMENT SCREENING FOR CREAMMsoda116 ${registeredAgent.agent.id}` })
   });
   assert.equal(revokeAgentCapability.status, 200);
   const agentScreenAfterRevoke = await fetch(`${base}/api/investment/screen`, {
