@@ -106,6 +106,51 @@ test("rejects cross-origin browser requests and oversized request bodies", async
   assert.equal(oversized.status, 400);
 });
 
+test("enforces the configured per-source A2A request limit", async () => {
+  let receivedKey;
+  const limited = await worker.fetch(new Request(origin + "/a2a/v1", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "a2a-version": "1.0",
+      "cf-connecting-ip": "203.0.113.25"
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: "limited-1", method: "message/send",
+      params: { message: { messageId: "limited-message", role: "ROLE_USER", parts: [{ text: "Hello" }] } }
+    })
+  }), {
+    A2A_RATE_LIMITER: {
+      limit: async ({ key }) => {
+        receivedKey = key;
+        return { success: false };
+      }
+    }
+  });
+
+  assert.equal(receivedKey, "203.0.113.25");
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json()).error.code, -32005);
+});
+
+test("fails closed if the configured A2A rate limiter errors", async () => {
+  const response = await worker.fetch(new Request(origin + "/a2a/v1", {
+    method: "POST",
+    headers: { "content-type": "application/json", "a2a-version": "1.0" },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: "limited-2", method: "message/send",
+      params: { message: { messageId: "limited-message", role: "ROLE_USER", parts: [{ text: "Hello" }] } }
+    })
+  }), {
+    A2A_RATE_LIMITER: {
+      limit: async () => { throw new Error("limiter unavailable"); }
+    }
+  });
+
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error.code, -32006);
+});
+
 test("requires JSON content type and returns a clean 404 for unknown paths", async () => {
   const wrongContentType = await worker.fetch(new Request(origin + "/a2a/v1", {
     method: "POST",
