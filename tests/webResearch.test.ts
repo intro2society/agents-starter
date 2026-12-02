@@ -27,6 +27,20 @@ test("rejects local and private network targets", () => {
   }
 });
 
+test("rejects trailing-dot variants of local and internal hostnames", () => {
+  for (const url of [
+    "https://localhost./",
+    "https://api.localhost./",
+    "https://printer.local./",
+    "https://service.internal./",
+    "https://metadata.google.internal./",
+    "https://localhost../"
+  ]) {
+    assert.equal(isPublicHttpsUrl(url), null, url);
+  }
+  assert.equal(isPublicHttpsUrl("https://example.com./")?.hostname, "example.com.");
+});
+
 test("rejects public IP literals, alternate numeric IPv4 forms, and cloud metadata hosts", () => {
   for (const url of [
     "https://8.8.8.8/",
