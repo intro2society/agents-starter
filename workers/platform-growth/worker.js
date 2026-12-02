@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { verifyAccessIdentity } from "../agent-exchange/owner-auth.js";
 import {
   escapeHtml,
   parseModelJson,
@@ -163,7 +164,23 @@ Product: title, description, productType (agent-skill|workflow-template|research
 
   async listProductDrafts() {
     await this.ready;
-    return this.rows("SELECT id,title,description,product_type AS productType,price_minor AS priceMinor,rights_status AS rightsStatus,status,created_at AS createdAt FROM product_drafts ORDER BY created_at DESC LIMIT 100");
+    return this.rows("SELECT id,title,description,product_type AS productType,body_markdown AS bodyMarkdown,price_minor AS priceMinor,rights_status AS rightsStatus,status,created_at AS createdAt FROM product_drafts ORDER BY created_at DESC LIMIT 100");
+  }
+
+  async reviewProduct(id, decision) {
+    await this.ready;
+    if (decision === "approve") {
+      const result = this.ctx.storage.sql.exec(
+        "UPDATE product_drafts SET status='approved_for_catalog', rights_status='rights_verified' WHERE id=? AND status='needs_review'",
+        id
+      );
+      return { updated: result.rowsWritten === 1, status: result.rowsWritten === 1 ? "approved_for_catalog" : "not_pending" };
+    }
+    const result = this.ctx.storage.sql.exec(
+      "UPDATE product_drafts SET status='rejected' WHERE id=? AND status='needs_review'",
+      id
+    );
+    return { updated: result.rowsWritten === 1, status: result.rowsWritten === 1 ? "rejected" : "not_pending" };
   }
 
   async summary() {
@@ -212,12 +229,22 @@ export default {
       return json(await state.recordRevenue(event), 202);
     }
     if (path.startsWith("/admin/")) {
-      const expected = env.GROWTH_ADMIN_TOKEN;
-      const supplied = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-      if (!expected || !supplied || await digest(supplied) !== await digest(expected)) return json({ error: "Administrator authorization required." }, 401);
-      if (request.method === "GET" && path === "/admin/summary") return json(await state.summary());
+      const owner = await verifyAccessIdentity(request, env);
+      if (!owner) return json({ error: "Verified owner login required." }, 401);
+      if (request.method === "GET" && path === "/admin/summary") return json({ owner: owner.email, ...(await state.summary()) });
       if (request.method === "GET" && path === "/admin/products") return json({ products: await state.listProductDrafts() });
       if (request.method === "POST" && path === "/admin/run") return json(await state.generateCycle({ force: true }));
+      const match = path.match(/^\\/admin\\/products\\/([a-f0-9-]+)\\/(approve|reject)$/i);
+      if (request.method === "POST" && match) {
+        if (match[2] === "approve") {
+          let approval;
+          try { approval = await request.json(); } catch { return json({ error: "Approval evidence is required." }, 400); }
+          if (approval.rightsVerified !== true || approval.securityScanPassed !== true || approval.descriptionVerified !== true) {
+            return json({ error: "Approval requires rights verification, a passed security scan, and an accurate description." }, 400);
+          }
+        }
+        return json(await state.reviewProduct(match[1], match[2]));
+      }
       return json({ error: "Not found." }, 404);
     }
     if (request.method === "GET" && path === "/") return new Response(indexHtml(await state.listCampaigns(30)), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=120" } });
