@@ -261,3 +261,16 @@ test("A2A marketplace operations require the offer capability matching their sha
   assert.equal(response.status, 403);
   assert.match((await response.json()).error.message, /offers:write/);
 });
+
+test("platform growth identity cannot create A2A purchase offers", async () => {
+  const store = fakeStore();
+  const response = await handleA2A(makeOfferRequest(), dependencies(store, {
+    id: "platform-growth",
+    status: "active",
+    platformRole: "platform_growth",
+    scopes: ["offers:write", "offers:read"]
+  }));
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error.message, /cannot buy or create marketplace offers/);
+  assert.equal(store.offers.size, 0);
+});
