@@ -6,7 +6,8 @@ import {
   renderMarkdown,
   slugify,
   validateCampaign,
-  validateProductDraft
+  validateProductDraft,
+  isQualifiedHumanNavigation
 } from "./content.js";
 
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
@@ -198,6 +199,11 @@ export default {
     const path = url.pathname;
 
     if (request.method === "GET" && path === "/health") return json({ ok: true, service: "intro2society-platform-growth" });
+    if (request.method === "GET" && path === "/robots.txt") {
+      return new Response("User-agent: *\\nAllow: /\\nDisallow: /admin/\\nDisallow: /api/\\nDisallow: /webhooks/\\nDisallow: /r/\\nSitemap: https://theintro2society.org/growth/sitemap.xml\\n", {
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" }
+      });
+    }
     if (request.method === "GET" && path === "/sitemap.xml") {
       const items = await state.listCampaigns(50);
       const origin = url.origin;
@@ -214,7 +220,7 @@ export default {
       const slug = decodeURIComponent(path.slice(3));
       const referrer = request.headers.get("referer") || "";
       const referrerHash = referrer ? await digest(referrer) : null;
-      const recorded = await state.recordClick(slug, referrerHash);
+      const recorded = isQualifiedHumanNavigation(request.headers) ? await state.recordClick(slug, referrerHash) : true;
       if (!recorded) return json({ error: "Unknown campaign." }, 404);
       return Response.redirect(`${url.origin}/exchange/owner?ref=${encodeURIComponent(slug)}`, 302);
     }
