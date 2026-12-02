@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+// @ts-expect-error Recovered Worker snapshot is JavaScript without a declaration file.
 import worker from "../recovered-production-workers/probate-opportunity-scraper/worker.js";
 
 test("health reports the private WebResearchService RPC as ready", async () => {
@@ -36,7 +37,7 @@ test("health fails closed when the private RPC is unavailable", async () => {
 
   assert.equal(response.status, 503);
   const body = await response.json();
-  assert.equal(body.ok, true);
+  assert.equal(body.ok, false);
   assert.equal(body.webResearchEnabled, true);
   assert.equal(body.webResearchRpc, false);
 });
@@ -80,7 +81,7 @@ test("research rejects invalid state input before calling the private RPC", asyn
 });
 
 test("research delegates bounded public-web research through the private RPC", async () => {
-  let invocation;
+  let invocation: [string, number, boolean, string] | undefined;
   const response = await worker.fetch(
     new Request("https://scraper.example/api/research", {
       method: "POST",
@@ -97,7 +98,7 @@ test("research delegates bounded public-web research through the private RPC", a
     }),
     {
       AGENT_STARTER: {
-        research: async (...args) => {
+        research: async (...args: [string, number, boolean, string]) => {
           invocation = args;
           return {
             sources: [{ title: "Official source", url: "https://courts.example.gov/" }],
@@ -110,7 +111,11 @@ test("research delegates bounded public-web research through the private RPC", a
   );
 
   assert.equal(response.status, 200);
-  assert.equal(invocation[0], "Sample Estate probate estate records property Richmond City Virginia property");
+  assert.ok(invocation);
+  assert.equal(
+    invocation[0],
+    "Sample Estate probate estate records property Richmond City Virginia property"
+  );
   assert.equal(invocation[1], 5);
   assert.equal(invocation[2], true);
   assert.equal(invocation[3], "probate-scraper:203.0.113.20");
