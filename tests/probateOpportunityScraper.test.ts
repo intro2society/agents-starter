@@ -62,6 +62,50 @@ test("states endpoint exposes exactly 50 official judiciary starting points", as
   });
 });
 
+test("research rejects non-JSON content types before parsing", async () => {
+  let called = false;
+  const response = await worker.fetch(
+    new Request("https://scraper.example/api/research", {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: '{"estate":"Sample Estate","state":"Virginia"}'
+    }),
+    {
+      AGENT_STARTER: {
+        research: async () => {
+          called = true;
+          return { sources: [] };
+        }
+      }
+    }
+  );
+
+  assert.equal(response.status, 415);
+  assert.equal(called, false);
+});
+
+test("research measures the request limit in UTF-8 bytes, not characters", async () => {
+  let called = false;
+  const response = await worker.fetch(
+    new Request("https://scraper.example/api/research", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ estate: "😀".repeat(3000), state: "Virginia" })
+    }),
+    {
+      AGENT_STARTER: {
+        research: async () => {
+          called = true;
+          return { sources: [] };
+        }
+      }
+    }
+  );
+
+  assert.equal(response.status, 413);
+  assert.equal(called, false);
+});
+
 test("research rejects invalid state input before calling the private RPC", async () => {
   let called = false;
   const response = await worker.fetch(
