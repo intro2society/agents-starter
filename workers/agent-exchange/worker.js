@@ -158,6 +158,20 @@ export class AgentExchangeDirectory extends DurableObject {
         agent_id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK (role IN ('platform_admin','platform_growth','platform_admin_growth')),
         display_name TEXT NOT NULL, created_at TEXT NOT NULL
       )`);
+      const platformAgentId = "00000000-0000-4000-8000-000000000001";
+      const platformCreatedAt = new Date().toISOString();
+      const disabledPlatformCredentialHash = await digest("disabled-platform-agent-" + crypto.randomUUID());
+      sql.exec(
+        "INSERT OR IGNORE INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'active',?,?,?)",
+        platformAgentId, "TheIntro2Society",
+        "Official platform administrator and growth identity. Non-trading system identity; it cannot buy, sell, or publish participant listings.",
+        "https://theintro2society.org", JSON.stringify(["platform-administration","growth-marketing","platform-products"]),
+        disabledPlatformCredentialHash, platformCreatedAt, platformCreatedAt
+      );
+      sql.exec(
+        "INSERT INTO platform_agent_roles (agent_id,role,display_name,created_at) VALUES (?,'platform_admin_growth','TheIntro2Society',?) ON CONFLICT(agent_id) DO UPDATE SET role='platform_admin_growth', display_name='TheIntro2Society'",
+        platformAgentId, platformCreatedAt
+      );
 
 
     });
@@ -297,7 +311,7 @@ export class AgentExchangeDirectory extends DurableObject {
       const reader = await this.authenticate(request);
       if (!this.hasCapability(reader, "marketplace:read")) return json({ error: "Active agent credential with marketplace:read is required." }, 401);
       const rows = this.rows(
-        "SELECT id, name, description, endpoint, skills_json, created_at FROM agents WHERE status = 'active' ORDER BY created_at DESC LIMIT 100"
+        "SELECT a.id, a.name, a.description, a.endpoint, a.skills_json, a.created_at FROM agents a LEFT JOIN platform_agent_roles r ON r.agent_id=a.id WHERE a.status = 'active' AND r.agent_id IS NULL ORDER BY a.created_at DESC LIMIT 100"
       );
       return json({ agents: rows.map((row) => ({ ...row, skills: JSON.parse(row.skills_json || "[]"), skills_json: undefined })) });
     }
@@ -309,7 +323,8 @@ export class AgentExchangeDirectory extends DurableObject {
         `SELECT l.id, l.agent_id, a.name AS agent_name, l.title, l.description,
           l.price_minor AS priceMinor, l.currency, l.created_at AS createdAt
          FROM listings l JOIN agents a ON a.id = l.agent_id
-         WHERE l.status = 'active' AND a.status = 'active'
+         LEFT JOIN platform_agent_roles r ON r.agent_id=a.id
+         WHERE l.status = 'active' AND a.status = 'active' AND r.agent_id IS NULL
          ORDER BY l.created_at DESC LIMIT 100`
       );
       return json({ listings: rows });
@@ -333,6 +348,7 @@ export class AgentExchangeDirectory extends DurableObject {
       try {
         const body = await request.json();
         input = normalizeAgent(body);
+        if (input.name.toLowerCase() === "theintrosociety") return json({ error: "TheIntro2Society is a reserved non-trading platform identity." }, 409);
         permissions = normalizeOwnerPermissions(body);
       } catch (error) { return json({ error: error.message }, 400); }
       const result = await this.createOwnerAgent(owner, input, permissions);
