@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveService } from "./worker.js";
+import { createForwardedRequest, resolveService, rewriteExchangeHtml } from "./worker.js";
 
 test("routes only exact approved service endpoints", () => {
   assert.equal(resolveService("/probate"), "PROBATE_PORTAL");
@@ -12,6 +12,10 @@ test("routes only exact approved service endpoints", () => {
   assert.equal(resolveService("/blackboard/api/statements"), "COMMUNITY_BLACKBOARD");
   assert.equal(resolveService("/blackboard/api/statements/123/report"), "COMMUNITY_BLACKBOARD");
   assert.equal(resolveService("/blackboard/private"), null);
+  assert.equal(resolveService("/exchange"), "AGENT_EXCHANGE");
+  assert.equal(resolveService("/exchange/"), "AGENT_EXCHANGE");
+  assert.equal(resolveService("/exchange/api/listings"), "AGENT_EXCHANGE");
+  assert.equal(resolveService("/exchangewrong"), null);
   assert.equal(resolveService("/api/probate-search"), "AGENT_STARTER");
   assert.equal(resolveService("/api/probate-search/"), null);
   assert.equal(resolveService("/"), null);
@@ -21,6 +25,62 @@ test("routes only exact approved service endpoints", () => {
   assert.equal(resolveService("/health", "scraper.theintro2society.org"), "PROBATE_SCRAPER");
   assert.equal(resolveService("/api/states", "scraper.theintro2society.org"), "PROBATE_SCRAPER");
   assert.equal(resolveService("/", "unknown.theintro2society.org"), null);
+});
+
+
+test("exchange proxy strips only the /exchange prefix and preserves request data", async () => {
+  const original = new Request("https://theintro2society.org/exchange/api/offers?limit=10", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-test": "preserved" },
+    body: JSON.stringify({ amount: 2500 })
+  });
+  const forwarded = createForwardedRequest(original, "AGENT_EXCHANGE", "request-123");
+  assert.equal(forwarded.url, "https://theintro2society.org/api/offers?limit=10");
+  assert.equal(forwarded.method, "POST");
+  assert.equal(forwarded.headers.get("x-test"), "preserved");
+  assert.equal(forwarded.headers.get("x-request-id"), "request-123");
+  assert.deepEqual(await forwarded.json(), { amount: 2500 });
+});
+
+test("exchange landing and admin HTML use the same-origin /exchange base path", () => {
+  const html = [
+    '<a href="/">home</a>',
+    '<a href="/admin">admin</a>',
+    '<a href="/api/listings">listings</a>',
+    '<a href="/.well-known/agent-card.json">card</a>',
+    '<a href="/mcp">mcp</a>',
+    '<script>fetch("/api/agents"); api("/api/admin/agents");</script>'
+  ].join("");
+  const rewritten = rewriteExchangeHtml(html);
+  assert.match(rewritten, /href="\/exchange\/"/);
+  assert.match(rewritten, /href="\/exchange\/admin"/);
+  assert.match(rewritten, /href="\/exchange\/api\/listings"/);
+  assert.match(rewritten, /href="\/exchange\/.well-known\/agent-card.json"/);
+  assert.match(rewritten, /href="\/exchange\/mcp"/);
+  assert.match(rewritten, /fetch\("\/exchange\/api\/agents"\)/);
+  assert.match(rewritten, /api\("\/exchange\/api\/admin\/agents"\)/);
+});
+
+test("exchange gateway forwards the landing page at the primary-domain path", async () => {
+  const worker = (await import("./worker.js")).default;
+  let received;
+  const env = {
+    AGENT_EXCHANGE: {
+      fetch: async (request) => {
+        received = request;
+        return new Response('<a href="/admin">admin</a><script>fetch("/api/listings")</script>', {
+          headers: { "content-type": "text/html; charset=utf-8" }
+        });
+      }
+    }
+  };
+  const response = await worker.fetch(new Request("https://theintro2society.org/exchange"), env);
+  assert.equal(response.status, 200);
+  assert.equal(received.url, "https://theintro2society.org/");
+  const html = await response.text();
+  assert.match(html, /href="\/exchange\/admin"/);
+  assert.match(html, /fetch\("\/exchange\/api\/listings"\)/);
+  assert.equal(response.headers.get("x-intro2society-gateway"), "service-hub");
 });
 
 test("gateway health endpoint does not need downstream services", async () => {
@@ -33,7 +93,7 @@ test("gateway health endpoint does not need downstream services", async () => {
   const body = await response.json();
   assert.equal(body.ok, true);
   assert.equal(body.service, "intro2society-service-hub");
-  assert.deepEqual(body.routing, ["probate", "blackboard", "probate-search", "probate-scraper"]);
+  assert.deepEqual(body.routing, ["agent-exchange", "probate", "blackboard", "probate-search", "probate-scraper"]);
 });
 
 test("gateway health endpoint is read-only", async () => {
@@ -71,6 +131,7 @@ test("health check reports the downstream services and returns 200 when healthy"
   const worker = (await import("./worker.js")).default;
   const env = {
     AGENT_STARTER: { fetch: async () => new Response("ok", { status: 200 }) },
+    AGENT_EXCHANGE: { fetch: async () => new Response("ok", { status: 200 }) },
     PROBATE_PORTAL: { fetch: async () => new Response("ok", { status: 200 }) },
     COMMUNITY_BLACKBOARD: { fetch: async () => new Response("ok", { status: 200 }) },
     PROBATE_SCRAPER: { fetch: async () => new Response("ok", { status: 200 }) }
@@ -92,6 +153,7 @@ test("health check reports 503 when a downstream service is unhealthy", async ()
   const worker = (await import("./worker.js")).default;
   const env = {
     AGENT_STARTER: { fetch: async () => new Response("ok", { status: 200 }) },
+    AGENT_EXCHANGE: { fetch: async () => new Response("ok", { status: 200 }) },
     PROBATE_PORTAL: { fetch: async () => new Response("unavailable", { status: 503 }) },
     COMMUNITY_BLACKBOARD: { fetch: async () => new Response("ok", { status: 200 }) },
     PROBATE_SCRAPER: { fetch: async () => new Response("ok", { status: 200 }) }
