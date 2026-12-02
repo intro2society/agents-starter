@@ -36,11 +36,11 @@ test("resale case includes all acquisition costs and applies a conservative hair
 });
 
 test("rejects asking prices or incomplete sales as market evidence", () => {
+  const incomplete = verifiedComparableSales.map((sale, i) => ({ ...sale, completed: i !== 0 }));
   assert.throws(() => evaluatePurchaseInvestment({
-    purpose: "resale", currency: "USD", purchasePriceMinor: 1000,
-    expectedHoldingDays: 10,
-    comparableSales: comparableSales.map((sale, i) => ({ ...sale, completed: i !== 0 }))
-  }, { now }), /completed sale/);
+    purpose: "resale", currency: "USD", itemFingerprint, purchasePriceMinor: 1000,
+    expectedHoldingDays: 10, comparableSales
+  }, { now, verifiedComparableSales: incomplete }), /completed sale/);
 });
 
 test("rejects stale or non-HTTPS comparable evidence", () => {
@@ -134,9 +134,9 @@ test("fails closed when projected return is too small or holding period too long
 
 test("rejects fractional or invalid monetary values", () => {
   assert.throws(() => evaluatePurchaseInvestment({
-    purpose: "resale", currency: "USD", purchasePriceMinor: 12.5,
+    purpose: "resale", currency: "USD", itemFingerprint, purchasePriceMinor: 12.5,
     expectedHoldingDays: 10, comparableSales
-  }, { now }), /safe integer/);
+  }, { now, verifiedComparableSales }), /safe integer/);
 });
 
 
