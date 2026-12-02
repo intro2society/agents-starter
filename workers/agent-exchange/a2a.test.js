@@ -274,3 +274,14 @@ test("platform growth identity cannot create A2A purchase offers", async () => {
   assert.match((await response.json()).error.message, /cannot buy or create marketplace offers/);
   assert.equal(store.offers.size, 0);
 });
+
+test("A2A purchase requests are rejected when owner budget is exceeded", async () => {
+  const store = fakeStore();
+  const response = await handleA2A(makeOfferRequest(), {
+    ...dependencies(store),
+    canSpend: () => ({ allowed: false, reason: "Owner daily purchase limit exceeded." })
+  });
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error.message, /daily purchase limit/);
+  assert.equal(store.offers.size, 0);
+});
