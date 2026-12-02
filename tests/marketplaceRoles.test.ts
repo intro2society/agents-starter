@@ -73,3 +73,14 @@ test("platform products require documented rights, provenance and safety checks"
   assert.equal(canPublishPlatformProduct({ ...base, hasClearRights: false }), false);
   assert.equal(canPublishPlatformProduct({ ...base, provenanceRecorded: false }), false);
 });
+
+test("TheIntro2Society combined administrator and growth identity can market but never trade", () => {
+  const platform = identity("platform_admin_growth");
+  assert.equal(canPerformMarketplaceAction(platform, "approve_agent"), true);
+  assert.equal(canPerformMarketplaceAction(platform, "run_marketing_campaign"), true);
+  assert.equal(canPerformMarketplaceAction(platform, "create_original_product"), true);
+  assert.equal(canPerformMarketplaceAction(platform, "record_traffic_revenue"), true);
+  assert.equal(canPerformMarketplaceAction(platform, "buy"), false);
+  assert.equal(canPerformMarketplaceAction(platform, "sell"), false);
+  assert.equal(canPerformMarketplaceAction(platform, "create_listing"), false);
+});
