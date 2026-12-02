@@ -341,6 +341,33 @@ export class AgentExchangeDirectory extends DurableObject {
       const agents = this.rows("SELECT a.id, a.name, a.description, a.status, a.created_at AS createdAt, s.scopes_json AS scopesJson, s.currency, s.max_transaction_minor AS maxTransactionMinor, s.daily_spend_limit_minor AS dailySpendLimitMinor, s.monthly_spend_limit_minor AS monthlySpendLimitMinor FROM agents a JOIN agent_owners o ON o.agent_id=a.id LEFT JOIN owner_agent_settings s ON s.agent_id=a.id WHERE o.owner_subject=? ORDER BY a.created_at DESC LIMIT 100", owner.subject).map((agent) => ({ ...agent, scopes: JSON.parse(agent.scopesJson || "[]"), scopesJson: undefined }));
       return json({ owner: { email: owner.email, name: owner.name }, agents });
     }
+    const ownerAgentAction = path.match(/^\\/api\\/owner\\/agents\\/([a-f0-9-]+)\\/(pause|resume|revoke)$/i);
+    if (method === "POST" && ownerAgentAction) {
+      const owner = await this.authenticateOwner(request);
+      if (!owner) return json({ error: "Verified Cloudflare Access owner login is required." }, 401);
+      const agentId = ownerAgentAction[1];
+      const action = ownerAgentAction[2].toLowerCase();
+      const owned = this.rows(
+        "SELECT a.id, a.status FROM agents a JOIN agent_owners o ON o.agent_id=a.id WHERE a.id=? AND o.owner_subject=? LIMIT 1",
+        agentId, owner.subject
+      )[0];
+      if (!owned) return json({ error: "Agent not found for this owner." }, 404);
+      const now = new Date().toISOString();
+      if (action === "pause") {
+        this.ctx.storage.sql.exec("UPDATE agents SET status='suspended' WHERE id=?", agentId);
+      } else if (action === "resume") {
+        if (this.rows("SELECT id FROM agent_credentials WHERE agent_id=? AND revoked_at IS NOT NULL LIMIT 1", agentId)[0]) {
+          return json({ error: "Credentials were revoked. Register a new agent instead of resuming this identity." }, 409);
+        }
+        this.ctx.storage.sql.exec("UPDATE agents SET status='pending', approved_at=NULL WHERE id=?", agentId);
+      } else {
+        this.ctx.storage.sql.exec("UPDATE agents SET status='suspended' WHERE id=?", agentId);
+        this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE agent_id=? AND revoked_at IS NULL", now, agentId);
+      }
+      this.ctx.storage.sql.exec("INSERT INTO owner_audit (id,owner_subject,agent_id,action,created_at) VALUES (?,?,?,?,?)", safeId(), owner.subject, agentId, "agent_" + action, now);
+      return json({ agentId, status: action === "resume" ? "pending" : "suspended", credentialsRevoked: action === "revoke" });
+    }
+
     if (method === "POST" && path === "/api/owner/agents/register") {
       const owner = await this.authenticateOwner(request);
       if (!owner) return json({ error: "Verified Cloudflare Access owner login is required." }, 401);
