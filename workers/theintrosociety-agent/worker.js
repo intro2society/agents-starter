@@ -162,10 +162,25 @@ function isValidRpc(rpc) {
     (typeof rpc.id === "string" || (typeof rpc.id === "number" && Number.isFinite(rpc.id)));
 }
 
-async function handleA2A(request) {
+async function handleA2A(request, env) {
   if (request.headers.get("a2a-version") !== "1.0") {
     return rpcError(null, -32009, "A2A-Version must be 1.0.");
   }
+  // Cloudflare's per-location limiter is approximate, not a strict global quota.
+  // The binding is declared in wrangler.theintrosociety-agent.jsonc; it is
+  // optional only in isolated unit tests that invoke the handler without an env.
+  if (env?.A2A_RATE_LIMITER) {
+    try {
+      const sourceKey = request.headers.get("cf-connecting-ip") || "unknown";
+      const { success } = await env.A2A_RATE_LIMITER.limit({ key: sourceKey });
+      if (!success) {
+        return rpcError(null, -32005, "Request rate limit exceeded. Please retry shortly.", 429);
+      }
+    } catch {
+      return rpcError(null, -32006, "Request rate control is temporarily unavailable.", 503);
+    }
+  }
+
   let rpc;
   try {
     rpc = await readJsonLimited(request);
@@ -249,7 +264,7 @@ export default {
       return json(agentCard(url.origin));
     }
     if (request.method === "POST" && url.pathname === "/a2a/v1") {
-      return handleA2A(request);
+      return handleA2A(request, env);
     }
     return json({ error: "Not found." }, 404);
   }
