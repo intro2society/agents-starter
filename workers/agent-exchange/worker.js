@@ -849,11 +849,19 @@ export class AgentExchangeDirectory extends DurableObject {
     if (method === "POST" && path.startsWith("/api/admin/agents/") && path.endsWith("/approve")) {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       const id = path.split("/")[4];
-      const result = this.ctx.storage.sql.exec(
-        "UPDATE agents SET status='active', approved_at=? WHERE id=? AND status='pending'",
-        new Date().toISOString(), id
-      );
-      return json({ approved: result.rowsWritten === 1, agentId: id });
+      const outcome = this.ctx.storage.transactionSync(() => {
+        const current = this.rows("SELECT id,status FROM agents WHERE id=?", id)[0];
+        if (!current) return { approved: false, status: "not_found" };
+        if (current.status === "active") return { approved: true, status: "active", alreadyActive: true };
+        if (current.status !== "pending") return { approved: false, status: current.status };
+        this.ctx.storage.sql.exec(
+          "UPDATE agents SET status='active', approved_at=? WHERE id=? AND status='pending'",
+          new Date().toISOString(), id
+        );
+        const updated = this.rows("SELECT id,status FROM agents WHERE id=?", id)[0];
+        return { approved: updated?.status === "active", status: updated?.status ?? "not_found" };
+      });
+      return json({ ...outcome, agentId: id }, outcome.status === "not_found" ? 404 : 200);
     }
 
     if (method === "POST" && /^\/api\/admin\/agents\/[^/]+\/investment-screening$/.test(path)) {
