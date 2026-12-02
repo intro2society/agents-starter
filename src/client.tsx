@@ -19,7 +19,7 @@ type InstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 };
 
-const EXCHANGE = "https://exchange.theintro2society.org";
+const EXCHANGE = "/exchange";
 
 function SiteHeader({
   page,
