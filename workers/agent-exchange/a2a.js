@@ -173,6 +173,9 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
   // Preserve pilot method aliases while routing A2A task operations through the
   // same offer records and lifecycle used by REST and MCP marketplace clients.
   const method = ({ SendMessage: "message/send", GetTask: "tasks/get", CancelTask: "tasks/cancel" })[rpc.method] ?? rpc.method;
+  if (["platform_admin", "platform_growth"].includes(agent.platformRole) && method === "message/send") {
+    return rpcError(id, -32003, "Platform administrator/growth identities cannot buy or create marketplace offers.", 403);
+  }
 
   const requiredCapability = ({
     "message/send": "offers:write",
