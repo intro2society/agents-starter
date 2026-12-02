@@ -116,6 +116,9 @@ jobs:
       - name: Test platform growth content safety
         run: node --test workers/platform-growth/content.test.js
 
+      - name: Test private platform growth console
+        run: node --test workers/platform-growth/admin-page.test.js
+
       - name: Run local Agent Exchange HTTP integration smoke test
         run: node --test workers/agent-exchange/worker.integration.test.js
 
