@@ -33,6 +33,8 @@ export function normalizeComparableEvidence(input, now = Date.now()) {
   }
   const sourceName = typeof input.sourceName === "string" ? input.sourceName.trim() : "";
   if (!sourceName || sourceName.length > 120) throw new Error("sourceName must contain 1 to 120 characters.");
+  const sourceRecordId = typeof input.sourceRecordId === "string" ? input.sourceRecordId.trim() : "";
+  if (!sourceRecordId || sourceRecordId.length > 200) throw new Error("sourceRecordId must contain 1 to 200 characters and identify the source listing or transaction.");
   const notes = typeof input.notes === "string" ? input.notes.trim() : "";
   if (notes.length > 500) throw new Error("notes cannot exceed 500 characters.");
   return {
@@ -42,6 +44,7 @@ export function normalizeComparableEvidence(input, now = Date.now()) {
     soldAt: new Date(soldAtMs).toISOString(),
     evidenceUrl: parsedUrl.toString(),
     sourceName,
+    sourceRecordId,
     notes
   };
 }
@@ -57,6 +60,7 @@ export function mapAdminAttestedComparableEvidence(row) {
     salePriceMinor: row.sale_price_minor,
     soldAt: row.sold_at,
     evidenceUrl: row.evidence_url,
-    sourceName: row.source_name
+    sourceName: row.source_name,
+    sourceRecordId: row.source_record_id
   };
 }
