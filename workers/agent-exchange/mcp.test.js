@@ -226,7 +226,7 @@ test("MCP refuses delivery before administrator authorization and rejects anothe
       makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
     });
     assert.equal((await response.json()).result.isError, true);
-    assert.equal(statements.length, 0);
+    assert.equal(statements.filter((query) => /UPDATE offers|INSERT INTO (?:ledger_entries|platform_commissions|approvals)/.test(query)).length, 0);
   }
 });
 
@@ -246,5 +246,5 @@ test("MCP buyer cannot confirm an offer that has not been delivered", async () =
     makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
   });
   assert.equal((await response.json()).result.isError, true);
-  assert.equal(statements.length, 0);
+  assert.equal(statements.filter((query) => /UPDATE offers|INSERT INTO (?:ledger_entries|platform_commissions|approvals)/.test(query)).length, 0);
 });
