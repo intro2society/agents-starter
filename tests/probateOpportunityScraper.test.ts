@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import worker from "../recovered-production-workers/probate-opportunity-scraper/worker.js";
+
+test("health reports the private WebResearchService RPC as ready", async () => {
+  const response = await worker.fetch(
+    new Request("https://scraper.example/health"),
+    {
+      AGENT_STARTER: {
+        ping: async () => ({ ok: true, entrypoint: "WebResearchService" })
+      }
+    }
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    ok: true,
+    states: 50,
+    workspace: true,
+    webResearchEnabled: true,
+    webResearchRpc: true
+  });
+});
+
+test("health fails closed when the private RPC is unavailable", async () => {
+  const response = await worker.fetch(
+    new Request("https://scraper.example/health"),
+    {
+      AGENT_STARTER: {
+        ping: async () => {
+          throw new Error("RPC unavailable");
+        }
+      }
+    }
+  );
+
+  assert.equal(response.status, 503);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.webResearchEnabled, true);
+  assert.equal(body.webResearchRpc, false);
+});
+
+test("states endpoint exposes exactly 50 official judiciary starting points", async () => {
+  const response = await worker.fetch(
+    new Request("https://scraper.example/api/states"),
+    {}
+  );
+
+  assert.equal(response.status, 200);
+  const states = await response.json();
+  assert.equal(states.length, 50);
+  assert.deepEqual(states.find((state) => state.code === "NY"), {
+    state: "New York",
+    code: "NY",
+    officialCourt: "https://www.nycourts.gov/"
+  });
+});
+
+test("research rejects invalid state input before calling the private RPC", async () => {
+  let called = false;
+  const response = await worker.fetch(
+    new Request("https://scraper.example/api/research", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ estate: "Sample Estate", state: "Not a state" })
+    }),
+    {
+      AGENT_STARTER: {
+        research: async () => {
+          called = true;
+          return { sources: [] };
+        }
+      }
+    }
+  );
+
+  assert.equal(response.status, 400);
+  assert.equal(called, false);
+});
+
+test("research delegates bounded public-web research through the private RPC", async () => {
+  let invocation;
+  const response = await worker.fetch(
+    new Request("https://scraper.example/api/research", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "203.0.113.20"
+      },
+      body: JSON.stringify({
+        estate: "Sample Estate",
+        state: "Virginia",
+        county: "Richmond City",
+        keywords: "property"
+      })
+    }),
+    {
+      AGENT_STARTER: {
+        research: async (...args) => {
+          invocation = args;
+          return {
+            sources: [{ title: "Official source", url: "https://courts.example.gov/" }],
+            researchedAt: "2026-12-02T00:00:00.000Z",
+            note: "Research leads require independent verification."
+          };
+        }
+      }
+    }
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(invocation[0], "Sample Estate probate estate records property Richmond City Virginia property");
+  assert.equal(invocation[1], 5);
+  assert.equal(invocation[2], true);
+  assert.equal(invocation[3], "probate-scraper:203.0.113.20");
+  const body = await response.json();
+  assert.equal(body.sources.length, 1);
+  assert.equal(body.sources[0].title, "Official source");
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+});
+
+test("research maps upstream rate limits to HTTP 429 with retry guidance", async () => {
+  const response = await worker.fetch(
+    new Request("https://scraper.example/api/research", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ estate: "Sample Estate", state: "Virginia" })
+    }),
+    {
+      AGENT_STARTER: {
+        research: async () => {
+          throw new Error("Research rate limit exceeded.");
+        }
+      }
+    }
+  );
+
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get("Retry-After"), "60");
+  assert.equal((await response.json()).code, "rate_limited");
+});
+
+test("research maps provider failures to a bounded HTTP 502 response", async () => {
+  const response = await worker.fetch(
+    new Request("https://scraper.example/api/research", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ estate: "Sample Estate", state: "Virginia" })
+    }),
+    {
+      AGENT_STARTER: {
+        research: async () => {
+          throw new Error("Web search provider returned HTTP 422.");
+        }
+      }
+    }
+  );
+
+  assert.equal(response.status, 502);
+  const body = await response.json();
+  assert.equal(body.code, "research_unavailable");
+  assert.equal(body.error, "The public-web research request could not be completed.");
+});
