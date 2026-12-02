@@ -5,6 +5,7 @@ import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
 import { createOwnerPage } from "./owner-page.js";
 import { verifyAccessIdentity } from "./owner-auth.js";
+import { evaluateSpendBudget, normalizeOwnerPermissions } from "./owner-permissions.js";
 import { analyzeCommissionEntry } from "./reconciliation.js";
 import { assignBeneficiaryWithAudit, parseAuditTotals } from "./commission-audit.js";
 import { hasFederationSubmissionCapability, isFederationSubmissionRateLimited, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
@@ -144,6 +145,11 @@ export class AgentExchangeDirectory extends DurableObject {
         created_at TEXT NOT NULL
       )`);
       sql.exec("CREATE INDEX IF NOT EXISTS agent_owners_subject_idx ON agent_owners(owner_subject, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS owner_agent_settings (
+        agent_id TEXT PRIMARY KEY, scopes_json TEXT NOT NULL, currency TEXT NOT NULL DEFAULT 'USD',
+        max_transaction_minor INTEGER NOT NULL DEFAULT 0, daily_spend_limit_minor INTEGER NOT NULL DEFAULT 0,
+        monthly_spend_limit_minor INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+      )`);
       sql.exec(`CREATE TABLE IF NOT EXISTS owner_audit (
         id TEXT PRIMARY KEY, owner_subject TEXT NOT NULL, agent_id TEXT NOT NULL,
         action TEXT NOT NULL, created_at TEXT NOT NULL
@@ -197,7 +203,7 @@ export class AgentExchangeDirectory extends DurableObject {
     return verifyAccessIdentity(request, this.env);
   }
 
-  async createOwnerAgent(owner, input) {
+  async createOwnerAgent(owner, input, permissions) {
     const nowMs = Date.now();
     const ownerHash = await digest(owner.subject);
     const limit = this.rows("SELECT window_started_at, attempts FROM registration_limits WHERE ip_hash=?", ownerHash)[0];
@@ -211,11 +217,37 @@ export class AgentExchangeDirectory extends DurableObject {
     this.ctx.storage.sql.exec("INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'pending',?,?,NULL)", id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now);
     this.ctx.storage.sql.exec("INSERT INTO agent_owners (agent_id,owner_subject,owner_email,created_at) VALUES (?,?,?,?)", id, owner.subject, owner.email, now);
     const credentialId = safeId();
-    const scopes = ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read","federation:submit"];
+    const scopes = permissions.scopes;
     this.ctx.storage.sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) VALUES (?,?,?,?,?)", credentialId, id, await digest(token), JSON.stringify(scopes), now);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO owner_agent_settings (agent_id,scopes_json,currency,max_transaction_minor,daily_spend_limit_minor,monthly_spend_limit_minor,updated_at) VALUES (?,?,?,?,?,?,?)",
+      id, JSON.stringify(scopes), permissions.currency, permissions.maxTransactionMinor,
+      permissions.dailySpendLimitMinor, permissions.monthlySpendLimitMinor, now
+    );
     this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'created',?)", safeId(), id, credentialId, now);
     this.ctx.storage.sql.exec("INSERT INTO owner_audit (id,owner_subject,agent_id,action,created_at) VALUES (?,?,?,'agent_registered',?)", safeId(), owner.subject, id, now);
     return { agent: { id, name: input.name, status: "pending" }, apiKey: token, warning: "Save this API key now. It is shown only once. Your agent remains inactive until administrator approval." };
+  }
+
+  checkSpendBudget(agent, amountMinor, currency) {
+    if (!agent?.id) return { allowed: false, reason: "An authenticated agent identity is required." };
+    const settings = this.rows(
+      "SELECT currency, max_transaction_minor AS maxTransactionMinor, daily_spend_limit_minor AS dailySpendLimitMinor, monthly_spend_limit_minor AS monthlySpendLimitMinor FROM owner_agent_settings WHERE agent_id=?",
+      agent.id
+    )[0];
+    if (!settings) return { allowed: false, reason: "The owner has not configured a purchase budget for this agent." };
+    const now = new Date();
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+    const daily = this.rows(
+      "SELECT COALESCE(SUM(amount_minor),0) AS total FROM offers WHERE buyer_agent_id=? AND currency=? AND status NOT IN ('cancelled','declined') AND created_at>=?",
+      agent.id, currency, dayStart
+    )[0]?.total ?? 0;
+    const monthly = this.rows(
+      "SELECT COALESCE(SUM(amount_minor),0) AS total FROM offers WHERE buyer_agent_id=? AND currency=? AND status NOT IN ('cancelled','declined') AND created_at>=?",
+      agent.id, currency, monthStart
+    )[0]?.total ?? 0;
+    return evaluateSpendBudget(settings, Number(daily), Number(monthly), amountMinor, currency);
   }
 
   isPlatformTradeBlocked(agent) {
@@ -291,15 +323,19 @@ export class AgentExchangeDirectory extends DurableObject {
     if (method === "GET" && path === "/api/owner/me") {
       const owner = await this.authenticateOwner(request);
       if (!owner) return json({ error: "Verified Cloudflare Access owner login is required." }, 401);
-      const agents = this.rows("SELECT a.id, a.name, a.description, a.status, a.created_at AS createdAt FROM agents a JOIN agent_owners o ON o.agent_id=a.id WHERE o.owner_subject=? ORDER BY a.created_at DESC LIMIT 100", owner.subject);
+      const agents = this.rows("SELECT a.id, a.name, a.description, a.status, a.created_at AS createdAt, s.scopes_json AS scopesJson, s.currency, s.max_transaction_minor AS maxTransactionMinor, s.daily_spend_limit_minor AS dailySpendLimitMinor, s.monthly_spend_limit_minor AS monthlySpendLimitMinor FROM agents a JOIN agent_owners o ON o.agent_id=a.id LEFT JOIN owner_agent_settings s ON s.agent_id=a.id WHERE o.owner_subject=? ORDER BY a.created_at DESC LIMIT 100", owner.subject).map((agent) => ({ ...agent, scopes: JSON.parse(agent.scopesJson || "[]"), scopesJson: undefined }));
       return json({ owner: { email: owner.email, name: owner.name }, agents });
     }
     if (method === "POST" && path === "/api/owner/agents/register") {
       const owner = await this.authenticateOwner(request);
       if (!owner) return json({ error: "Verified Cloudflare Access owner login is required." }, 401);
-      let input;
-      try { input = normalizeAgent(await request.json()); } catch (error) { return json({ error: error.message }, 400); }
-      const result = await this.createOwnerAgent(owner, input);
+      let input, permissions;
+      try {
+        const body = await request.json();
+        input = normalizeAgent(body);
+        permissions = normalizeOwnerPermissions(body);
+      } catch (error) { return json({ error: error.message }, 400); }
+      const result = await this.createOwnerAgent(owner, input, permissions);
       return result.error ? json({ error: result.error }, result.status) : json(result, 201);
     }
     if (method === "POST" && path === "/api/agents/register") {
@@ -650,7 +686,8 @@ export class AgentExchangeDirectory extends DurableObject {
         rows: (query, ...params) => this.rows(query, ...params),
         sql: this.ctx.storage.sql,
         makeId: safeId,
-        normalizeTask
+        normalizeTask,
+        canSpend: (amountMinor, currency) => this.checkSpendBudget(agent, amountMinor, currency)
       });
     }
 
@@ -665,7 +702,8 @@ export class AgentExchangeDirectory extends DurableObject {
         makeId: safeId,
         normalizeListing,
         normalizeMessage,
-        normalizeOffer
+        normalizeOffer,
+        canSpend: (amountMinor, currency) => this.checkSpendBudget(agent, amountMinor, currency)
       });
     }
 
@@ -747,6 +785,8 @@ export class AgentExchangeDirectory extends DurableObject {
       if (!listing) return json({ error: "The requested service listing is not available." }, 404);
       if (listing.agent_id === agent.id) return json({ error: "An agent cannot make an offer on its own listing." }, 400);
       if (listing.currency !== input.currency) return json({ error: "Offer currency must match the listing currency." }, 400);
+      const budget = this.checkSpendBudget(agent, input.amountMinor, input.currency);
+      if (!budget.allowed) return json({ error: budget.reason }, 403);
       const id = safeId();
       const now = new Date().toISOString();
       this.ctx.storage.sql.exec(
