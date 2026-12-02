@@ -116,6 +116,8 @@ jobs:
         run: node --check recovered-production-workers/intro2society/worker.js
       - name: Test recovered website image prompt bounds
         run: node --test recovered-production-workers/intro2society/imagePrompt.test.js
+      - name: Test recovered website request body limits
+        run: node --test recovered-production-workers/intro2society/requestGuards.test.js
       - name: Check recovered probate scraper Worker syntax
         run: node --check recovered-production-workers/probate-opportunity-scraper/worker.js
       - name: Check main website deployment script syntax
