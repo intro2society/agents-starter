@@ -861,8 +861,8 @@ export class AgentExchangeDirectory extends DurableObject {
       const id = path.split("/")[4];
       const parsed = await readBoundedAdminJson(request);
       if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
-      if (parsed.value?.confirmation !== "ENABLE INVESTMENT SCREENING FOR CREAMMsoda116") {
-        return json({ error: "Explicit typed confirmation is required: ENABLE INVESTMENT SCREENING FOR CREAMMsoda116." }, 400);
+      if (parsed.value?.confirmation !== `ENABLE INVESTMENT SCREENING FOR CREAMMsoda116 ${id}`) {
+        return json({ error: `Explicit typed confirmation is required: ENABLE INVESTMENT SCREENING FOR CREAMMsoda116 ${id}.` }, 400);
       }
       const target = this.rows("SELECT id,name,status FROM agents WHERE id=?", id)[0];
       if (!target) return json({ error: "Agent not found." }, 404);
@@ -894,8 +894,8 @@ export class AgentExchangeDirectory extends DurableObject {
       const id = path.split("/")[4];
       const parsed = await readBoundedAdminJson(request);
       if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
-      if (parsed.value?.confirmation !== "REVOKE INVESTMENT SCREENING FOR CREAMMsoda116") {
-        return json({ error: "Explicit typed confirmation is required: REVOKE INVESTMENT SCREENING FOR CREAMMsoda116." }, 400);
+      if (parsed.value?.confirmation !== `REVOKE INVESTMENT SCREENING FOR CREAMMsoda116 ${id}`) {
+        return json({ error: `Explicit typed confirmation is required: REVOKE INVESTMENT SCREENING FOR CREAMMsoda116 ${id}.` }, 400);
       }
       const target = this.rows("SELECT id,name FROM agents WHERE id=?", id)[0];
       if (!target) return json({ error: "Agent not found." }, 404);
