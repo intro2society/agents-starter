@@ -151,15 +151,13 @@ Product: title, description, productType (agent-skill|workflow-template|research
     await this.ready;
     const campaign = this.rows("SELECT slug FROM campaigns WHERE slug=? AND status='published' LIMIT 1", event.campaignSlug)[0];
     if (!campaign) return { ok: false, error: "Unknown campaign." };
-    try {
-      this.ctx.storage.sql.exec(
+    const duplicate = this.rows("SELECT id FROM traffic_revenue WHERE event_id=? LIMIT 1", event.eventId)[0];
+    if (duplicate) return { ok: true, duplicate: true };
+    this.ctx.storage.sql.exec(
         "INSERT INTO traffic_revenue (id,provider,event_id,campaign_slug,amount_minor,currency,status,received_at) VALUES (?,?,?,?,?,?,?,?)",
         crypto.randomUUID(), event.provider, event.eventId, event.campaignSlug, event.amountMinor, event.currency, "provider_reported", new Date().toISOString()
       );
-      return { ok: true, duplicate: false };
-    } catch {
-      return { ok: true, duplicate: true };
-    }
+    return { ok: true, duplicate: false };
   }
 
   async listProductDrafts() {
