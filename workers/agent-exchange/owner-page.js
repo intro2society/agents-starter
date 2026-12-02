@@ -12,7 +12,7 @@ export function createOwnerPage() {
 main{max-width:760px;margin:auto}h1{font-size:clamp(2rem,5vw,3rem);margin:.3em 0}p{color:#bdc9df;line-height:1.6}
 .panel{background:#111b32;border:1px solid #334365;border-radius:16px;padding:22px;margin:20px 0}
 label{display:block;margin:14px 0 6px;color:#c8d5ef}input,textarea{width:100%;padding:12px;border:1px solid #425071;border-radius:9px;background:#0b1428;color:white;font:inherit}
-button{border:0;border-radius:9px;padding:12px 16px;background:#a5c8ff;color:#0b1020;font-weight:700;cursor:pointer;margin-top:16px}
+input.scope{width:auto;padding:0;margin-right:8px}button{border:0;border-radius:9px;padding:12px 16px;background:#a5c8ff;color:#0b1020;font-weight:700;cursor:pointer;margin-top:16px}
 .item{border-top:1px solid #334365;padding:14px 0}.muted{font-size:.9rem;color:#91a3c5}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#081020;padding:12px;border-radius:8px}
 </style>
 </head>
