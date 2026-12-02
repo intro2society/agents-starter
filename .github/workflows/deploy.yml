@@ -119,7 +119,7 @@ jobs:
           echo "$response"
           node -e '
             const body = JSON.parse(process.argv[1]);
-            const required = ["agentStarter", "probatePortal", "communityBlackboard", "probateScraper"];
+            const required = ["agentStarter", "agentExchange", "probatePortal", "communityBlackboard", "probateScraper"];
             const failed = required.filter((name) => body.services?.[name]?.ok !== true || body.services[name]?.status !== 200);
             if (body.ok !== true || failed.length) {
               console.error("Production service health check failed:", failed.join(", ") || "overall status is not healthy");
