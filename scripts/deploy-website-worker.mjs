@@ -92,6 +92,10 @@ const metadata = {
 };
 
 const source = await readFile("recovered-production-workers/intro2society/worker.js", "utf8");
+const imagePromptModule = await readFile("recovered-production-workers/intro2society/imagePrompt.js", "utf8");
+if (!source.includes('from "./imagePrompt.js"')) {
+  throw new Error("Website Worker does not import the reviewed bounded image prompt helper.");
+}
 if (!source.includes("env.AGENT_STARTER.research")) {
   throw new Error("Website Worker source does not contain the reviewed research RPC integration.");
 }
@@ -99,6 +103,7 @@ if (!source.includes("env.AGENT_STARTER.research")) {
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
 form.append("worker.js", new Blob([source], { type: "application/javascript+module" }), "worker.js");
+form.append("imagePrompt.js", new Blob([imagePromptModule], { type: "application/javascript+module" }), "imagePrompt.js");
 
 await api(`/workers/scripts/${scriptName}`, { method: "PUT", body: form });
 
