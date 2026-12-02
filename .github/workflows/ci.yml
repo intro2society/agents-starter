@@ -83,6 +83,9 @@ jobs:
       - name: Test Cloudflare Access owner JWT verification
         run: node --test workers/agent-exchange/owner-auth.test.js
 
+      - name: Test owner-granted agent scopes and spending budgets
+        run: node --test workers/agent-exchange/owner-permissions.test.js
+
       - name: Test Agent Exchange public discovery manifest
         run: node --test workers/agent-exchange/discovery.test.js
 
