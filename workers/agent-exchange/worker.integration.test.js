@@ -203,9 +203,40 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
   assert.equal(screeningHistory.status, 200);
   assert.equal((await screeningHistory.json()).screenings.length, 1);
 
+  const revoke = await fetch(`${base}/api/admin/investment-evidence/comparables/${evidenceIds[0]}/revoke`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({ reason: "Integration test verifies evidence revocation behavior." })
+  });
+  assert.equal(revoke.status, 200);
+  assert.equal((await revoke.json()).verificationStatus, "revoked");
+
+  const rescreenAfterRevocation = await fetch(`${base}/api/admin/investment-screen`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      proposal: {
+        purpose: "resale",
+        currency: "USD",
+        itemFingerprint,
+        purchasePriceMinor: 8000,
+        expectedHoldingDays: 30,
+        comparableSales: evidenceIds.map((evidenceId) => ({ evidenceId }))
+      }
+    })
+  });
+  assert.equal(rescreenAfterRevocation.status, 400);
+
+  const revokedList = await fetch(
+    `${base}/api/admin/investment-evidence/comparables?itemFingerprint=${encodeURIComponent(itemFingerprint)}`,
+    { headers: { Authorization: adminHeaders.Authorization } }
+  );
+  const revokedRecords = (await revokedList.json()).records;
+  assert.equal(revokedRecords.find((record) => record.evidenceId === evidenceIds[0]).verificationStatus, "revoked");
+
   const evidenceAudit = await fetch(`${base}/api/admin/investment-evidence/audit`, {
     headers: { Authorization: adminHeaders.Authorization }
   });
   assert.equal(evidenceAudit.status, 200);
-  assert.equal((await evidenceAudit.json()).events.length, 3);
+  assert.equal((await evidenceAudit.json()).events.length, 4);
 });
