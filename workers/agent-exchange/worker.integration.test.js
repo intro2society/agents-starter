@@ -254,6 +254,13 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
   });
   assert.equal(missingConfirmation.status, 400);
 
+  const wrongAgentIdConfirmation = await fetch(`${base}/api/admin/agents/${registeredAgent.agent.id}/investment-screening`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({ confirmation: `ENABLE INVESTMENT SCREENING FOR CREAMMsoda116 ${registeredAgent.agent.id}-wrong` })
+  });
+  assert.equal(wrongAgentIdConfirmation.status, 400);
+
   const enableScreening = await fetch(`${base}/api/admin/agents/${registeredAgent.agent.id}/investment-screening`, {
     method: "POST",
     headers: adminHeaders,
