@@ -54,3 +54,19 @@ test("rejects invalid byte limits", async () => {
   const request = new Request("https://example.test/api", { method: "POST", body: "{}" });
   await assert.rejects(() => readJsonBody(request, 0), /positive safe integer/);
 });
+
+
+test("identifies unauthenticated legacy workflow demo routes for fail-closed handling", async () => {
+  const { isLegacyWorkflowRoute } = await import("./requestGuards.js");
+  for (const path of [
+    "/api/workflow/start",
+    "/api/workflow/status/workflow-123",
+    "/api/workflow/event/workflow-123",
+    "/ws"
+  ]) {
+    assert.equal(isLegacyWorkflowRoute(path), true, path);
+  }
+  for (const path of ["/api/chat", "/v1/chat/completions", "/api/chief-of-staff/tasks", "/api/workflow"]) {
+    assert.equal(isLegacyWorkflowRoute(path), false, path);
+  }
+});
