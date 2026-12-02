@@ -10,7 +10,8 @@ const valid = {
   soldAt: "2026-11-29T12:00:00.000Z",
   completed: true,
   evidenceUrl: "https://market.example/sales/123",
-  sourceName: "Marketplace completed sale",
+  sourceName: "Marketplace",
+  sourceRecordId: "listing-123",
   notes: "Sold listing reviewed by administrator."
 };
 
@@ -22,6 +23,7 @@ test("normalizes a reviewed completed sale for immutable evidence storage", () =
     soldAt: "2026-11-29T12:00:00.000Z",
     evidenceUrl: valid.evidenceUrl,
     sourceName: valid.sourceName,
+    sourceRecordId: valid.sourceRecordId,
     notes: valid.notes
   });
 });
@@ -42,13 +44,14 @@ test("rejects invalid amounts, currencies, fingerprints, and oversized metadata"
   assert.throws(() => normalizeComparableEvidence({ ...valid, currency: "US" }, now), /three-letter/);
   assert.throws(() => normalizeComparableEvidence({ ...valid, itemFingerprint: " " }, now), /itemFingerprint/);
   assert.throws(() => normalizeComparableEvidence({ ...valid, notes: "x".repeat(501) }, now), /500 characters/);
+  assert.throws(() => normalizeComparableEvidence({ ...valid, sourceRecordId: "" }, now), /sourceRecordId/);
 });
 
 test("maps only persisted administrator-attested records into trusted policy evidence", () => {
   const record = mapAdminAttestedComparableEvidence({
     id: "evidence-1", item_fingerprint: valid.itemFingerprint, currency: "USD",
     sale_price_minor: 12500, sold_at: valid.soldAt, evidence_url: valid.evidenceUrl,
-    source_name: valid.sourceName
+    source_name: valid.sourceName, source_record_id: valid.sourceRecordId
   });
   assert.equal(record.verified, true);
   assert.equal(record.verificationMethod, "admin_attested");
