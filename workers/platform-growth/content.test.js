@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { escapeHtml, parseModelJson, renderMarkdown, slugify, validateCampaign, validateProductDraft } from "./content.js";
+import { escapeHtml, isQualifiedHumanNavigation, parseModelJson, renderMarkdown, slugify, validateCampaign, validateProductDraft } from "./content.js";
 
 test("campaign slugification and JSON extraction are deterministic", () => {
   assert.equal(slugify("AI Agents: Research & Commerce"), "ai-agents-research-commerce");
@@ -25,4 +25,14 @@ test("product drafts allow only supported original asset types", () => {
 test("generated content is HTML escaped before rendering", () => {
   assert.equal(escapeHtml("<script>alert(1)</script>"), "&lt;script&gt;alert(1)&lt;/script&gt;");
   assert.match(renderMarkdown("## Hello\n\nA <script> string"), /&lt;script&gt;/);
+});
+
+test("traffic attribution excludes crawlers and non-browser requests", () => {
+  assert.equal(isQualifiedHumanNavigation(new Headers({
+    "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "user-agent": "Mozilla/5.0"
+  })), true);
+  assert.equal(isQualifiedHumanNavigation(new Headers({
+    "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "user-agent": "Googlebot"
+  })), false);
+  assert.equal(isQualifiedHumanNavigation(new Headers({ "user-agent": "Mozilla/5.0" })), false);
 });
