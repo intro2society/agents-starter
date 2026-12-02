@@ -154,7 +154,7 @@ function toolResult(id, value, isError = false) {
   });
 }
 
-export async function handleMCP(request, { agent, rows, sql, makeId, normalizeListing, normalizeMessage, normalizeOffer }) {
+export async function handleMCP(request, { agent, rows, sql, makeId, normalizeListing, normalizeMessage, normalizeOffer, canSpend }) {
   let rpc;
   try { rpc = await request.json(); }
   catch { return rpcError(null, -32700, "Parse error."); }
@@ -285,6 +285,8 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
       if (!listing) throw new Error("The requested service listing is not available.");
       if (listing.agent_id === agent.id) throw new Error("An agent cannot make an offer on its own listing.");
       if (listing.currency !== input.currency) throw new Error("Offer currency must match the listing currency.");
+      const budget = canSpend?.(input.amountMinor, input.currency);
+      if (budget && !budget.allowed) throw new Error(budget.reason);
       const offerId = makeId();
       const now = new Date().toISOString();
       sql.exec(
