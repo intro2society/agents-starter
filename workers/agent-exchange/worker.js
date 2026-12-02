@@ -856,7 +856,7 @@ export class AgentExchangeDirectory extends DurableObject {
       return json({ approved: result.rowsWritten === 1, agentId: id });
     }
 
-    if (method === "POST" && /^\\/api\\/admin\\/agents\\/[^/]+\\/investment-screening$/.test(path)) {
+    if (method === "POST" && /^\/api\/admin\/agents\/[^/]+\/investment-screening$/.test(path)) {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       const id = path.split("/")[4];
       const parsed = await readBoundedAdminJson(request);
@@ -889,7 +889,7 @@ export class AgentExchangeDirectory extends DurableObject {
       return json({ agentId: id, agentName: target.name, capability: "investment:screen", credentialsUpdated: updatedCount, purchaseExecution: "disabled" });
     }
 
-    if (method === "POST" && /^\\/api\\/admin\\/agents\\/[^/]+\\/investment-screening\\/revoke$/.test(path)) {
+    if (method === "POST" && /^\/api\/admin\/agents\/[^/]+\/investment-screening\/revoke$/.test(path)) {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
       const id = path.split("/")[4];
       const parsed = await readBoundedAdminJson(request);
