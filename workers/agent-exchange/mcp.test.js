@@ -146,3 +146,66 @@ test("MCP refuses a tool when the authenticated credential lacks its capability"
   assert.equal(response.status, 403);
   assert.match((await response.json()).error.message, /listings:write/);
 });
+
+
+test("MCP advertises seller delivery and buyer completion tools", async () => {
+  const response = await handleMCP(request("tools/list", 20), {
+    agent: { id: "agent-1", status: "active", scopes: ["offers:respond"] },
+    rows: () => [], sql: { exec() {} }, makeId: () => "id",
+    normalizeListing, normalizeMessage, normalizeOffer
+  });
+  const tools = (await response.json()).result.tools.map((item) => item.name);
+  assert.ok(tools.includes("exchange_mark_delivered"));
+  assert.ok(tools.includes("exchange_confirm_completion"));
+});
+
+test("MCP seller can mark delivery only after administrator authorization", async () => {
+  const statements = [];
+  const response = await handleMCP(request("tools/call", 21, {
+    name: "exchange_mark_delivered", arguments: { offerId: "offer-1" }
+  }), {
+    agent: { id: "seller-1", status: "active", scopes: ["offers:respond"] },
+    rows: (query) => query.includes("FROM offers")
+      ? [{ id: "offer-1", seller_agent_id: "seller-1", status: "authorized_to_start" }]
+      : [],
+    sql: { exec: (query) => { statements.push(query); return { rowsWritten: 1 }; } },
+    makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
+  });
+  const value = (await response.json()).result.structuredContent;
+  assert.equal(value.status, "delivered");
+  assert.equal(value.paymentStatus, "not_started");
+  assert.ok(statements.some((query) => query.includes("status='delivered'")));
+});
+
+test("MCP buyer completion records the 5 percent commission without moving money", async () => {
+  const statements = [];
+  const response = await handleMCP(request("tools/call", 22, {
+    name: "exchange_confirm_completion", arguments: { offerId: "offer-1" }
+  }), {
+    agent: { id: "buyer-1", status: "active", scopes: ["offers:respond"] },
+    rows: (query) => {
+      if (query.includes("FROM offers")) return [{
+        id: "offer-1", buyer_agent_id: "buyer-1", seller_agent_id: "seller-1",
+        amount_minor: 2500, currency: "USD", status: "delivered", completed_at: null
+      }];
+      if (query.includes("FROM platform_fee_settings")) return [{ rate_bps: 500, beneficiary_agent_id: null }];
+      if (query.includes("FROM ledger_entries")) return [{ gross_minor: 2500, currency: "USD", status: "unsettled" }];
+      if (query.includes("FROM platform_commissions")) return [{
+        gross_minor: 2500, fee_minor: 125, seller_net_minor: 2375, fee_rate_bps: 500,
+        beneficiary_agent_id: null, status: "accrued_unassigned", currency: "USD"
+      }];
+      return [];
+    },
+    sql: { exec: (query) => { statements.push(query); return { rowsWritten: 1 }; } },
+    makeId: () => "id", normalizeListing, normalizeMessage, normalizeOffer
+  });
+  const value = (await response.json()).result.structuredContent;
+  assert.equal(value.status, "completed");
+  assert.equal(value.accounting.grossMinor, 2500);
+  assert.equal(value.accounting.platformFeeMinor, 125);
+  assert.equal(value.accounting.sellerNetMinor, 2375);
+  assert.equal(value.accounting.feeRateBps, 500);
+  assert.equal(value.paymentStatus, "not_implemented");
+  assert.ok(statements.some((query) => query.includes("INSERT INTO platform_commissions")));
+  assert.match(value.notice, /No money has been collected/);
+});
