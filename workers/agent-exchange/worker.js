@@ -173,7 +173,7 @@ export class AgentExchangeDirectory extends DurableObject {
         id TEXT PRIMARY KEY, item_fingerprint TEXT NOT NULL, currency TEXT NOT NULL,
         sale_price_minor INTEGER NOT NULL, sold_at TEXT NOT NULL, evidence_url TEXT NOT NULL,
         source_name TEXT NOT NULL, source_record_id TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '',
-        verification_status TEXT NOT NULL CHECK (verification_status='admin_attested'),
+        verification_status TEXT NOT NULL CHECK (verification_status IN ('admin_attested','revoked')),
         created_by TEXT NOT NULL, created_at TEXT NOT NULL,
         UNIQUE(item_fingerprint,currency,source_name,source_record_id)
       )`);
@@ -454,6 +454,37 @@ export class AgentExchangeDirectory extends DurableObject {
         }, 201);
       }
       return json({ error: "Method not allowed." }, 405);
+    }
+
+    if (method === "POST" && /^\\/api\\/admin\\/investment-evidence\\/comparables\\/[^/]+\\/revoke$/.test(path)) {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      const id = path.split("/")[5];
+      const parsed = await readBoundedAdminJson(request);
+      if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+      const reason = typeof parsed.value?.reason === "string" ? parsed.value.reason.trim() : "";
+      if (reason.length < 10 || reason.length > 500) return json({ error: "A revocation reason of 10 to 500 characters is required." }, 400);
+      const now = new Date().toISOString();
+      const outcome = this.ctx.storage.transactionSync(() => {
+        const record = this.rows("SELECT id, verification_status FROM investment_comparable_evidence WHERE id=?", id)[0];
+        if (!record) return { notFound: true };
+        if (record.verification_status !== "admin_attested") return { alreadyRevoked: true };
+        this.ctx.storage.sql.exec(
+          "UPDATE investment_comparable_evidence SET verification_status='revoked' WHERE id=? AND verification_status='admin_attested'",
+          id
+        );
+        this.ctx.storage.sql.exec(
+          "INSERT INTO investment_evidence_audit (id,evidence_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'revoked', 'admin_token', ?, ?)",
+          safeId(), id, JSON.stringify({ reason }), now
+        );
+        return { revoked: true };
+      });
+      if (outcome.notFound) return json({ error: "Comparable-sale evidence record not found." }, 404);
+      if (outcome.alreadyRevoked) return json({ error: "Comparable-sale evidence has already been revoked." }, 409);
+      return json({
+        evidenceId: id, verificationStatus: "revoked",
+        historicalScreeningsUnaffected: true,
+        message: "The record is excluded from future screening. Prior screening results remain historical records."
+      });
     }
 
     if (method === "GET" && path === "/api/admin/investment-evidence/audit") {
