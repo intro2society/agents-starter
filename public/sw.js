@@ -1,14 +1,9 @@
-const CACHE = "intro2society-shell-v3";
+const CACHE = "intro2society-shell-v2";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.svg"];
 const isPrivateOrDynamic = (pathname) =>
   pathname.startsWith("/api/") ||
   pathname.startsWith("/agents/") ||
-  pathname.startsWith("/oauth/") ||
-  pathname.startsWith("/exchange/api/") ||
-  pathname.startsWith("/exchange/admin") ||
-  pathname.startsWith("/exchange/mcp") ||
-  pathname.startsWith("/exchange/a2a") ||
-  pathname.startsWith("/exchange/.well-known/");
+  pathname.startsWith("/oauth/");
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -47,9 +42,6 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (request.mode === "navigate") {
-    // Only the real site homepage belongs in the offline shell cache.
-    // Marketplace and other routed pages must never overwrite the cached root.
-    if (url.pathname !== "/") return;
     event.respondWith(
       fetch(request)
         .then((response) => {
