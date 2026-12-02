@@ -6,7 +6,7 @@ const response = await fetch(base + "/api/chat", {
   body: JSON.stringify({
     messages: [{
       role: "user",
-      content: "Use current public-web research to explain Cloudflare Browser Rendering in 2-3 sentences. Include the HTTPS source URLs you consulted."
+      content: "Research Cloudflare Browser Rendering using official Cloudflare documentation as your primary source. Explain it in 2-3 sentences and include the exact HTTPS source URLs you consulted. Prefer developers.cloudflare.com."
     }]
   }),
   signal: AbortSignal.timeout(90000)
@@ -50,9 +50,17 @@ if (hosts.length === 0) {
   throw new Error("Chat answer contained no valid HTTPS source URL");
 }
 
+const hasOfficialCloudflareSource = hosts.some((host) =>
+  host === "developers.cloudflare.com" || host === "blog.cloudflare.com"
+);
+if (!hasOfficialCloudflareSource) {
+  throw new Error("Chat answer cited URLs but none came from official Cloudflare documentation or its engineering blog");
+}
+
 console.log(JSON.stringify({
   result: "PASS",
   endpointStatus: response.status,
   sourceCount: urls.length,
+  officialCloudflareSource: true,
   sourceHosts: hosts.slice(0, 8)
 }, null, 2));
