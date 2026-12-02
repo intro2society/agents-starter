@@ -189,11 +189,11 @@ export class AgentExchangeDirectory extends DurableObject {
         purchase_price_minor INTEGER NOT NULL, additional_costs_json TEXT NOT NULL,
         source_url TEXT NOT NULL, source_name TEXT NOT NULL, source_record_id TEXT NOT NULL,
         notes TEXT NOT NULL DEFAULT '', verification_status TEXT NOT NULL CHECK (verification_status='admin_attested'),
-        status TEXT NOT NULL CHECK (status IN ('active','revoked')),
-        expires_at TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
-        UNIQUE(item_fingerprint,currency,source_name,source_record_id)
+        status TEXT NOT NULL CHECK (status IN ('active','revoked','expired')),
+        expires_at TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL
       )`);
       sql.exec("CREATE INDEX IF NOT EXISTS investment_purchase_quotes_item_idx ON investment_purchase_quotes(item_fingerprint,currency,status,expires_at)");
+      sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS investment_purchase_quote_active_unique ON investment_purchase_quotes(item_fingerprint,currency,source_name,source_record_id) WHERE status='active'");
       sql.exec(`CREATE TABLE IF NOT EXISTS investment_quote_audit (
         id TEXT PRIMARY KEY, quote_id TEXT NOT NULL, action TEXT NOT NULL,
         actor_type TEXT NOT NULL, detail_json TEXT NOT NULL, created_at TEXT NOT NULL
@@ -583,8 +583,19 @@ export class AgentExchangeDirectory extends DurableObject {
         const id = safeId();
         const now = new Date().toISOString();
         const outcome = this.ctx.storage.transactionSync(() => {
+          const expired = this.rows(
+            "SELECT id FROM investment_purchase_quotes WHERE item_fingerprint=? AND currency=? AND source_name=? AND source_record_id=? AND status='active' AND expires_at<=?",
+            quote.itemFingerprint, quote.currency, quote.sourceName, quote.sourceRecordId, now
+          );
+          for (const previous of expired) {
+            this.ctx.storage.sql.exec("UPDATE investment_purchase_quotes SET status='expired' WHERE id=? AND status='active'", previous.id);
+            this.ctx.storage.sql.exec(
+              "INSERT INTO investment_quote_audit (id,quote_id,action,actor_type,detail_json,created_at) VALUES (?,?, 'expired', 'system', ?, ?)",
+              safeId(), previous.id, JSON.stringify({ reason: "The 24-hour quote validity window elapsed." }), now
+            );
+          }
           const duplicate = this.rows(
-            "SELECT id FROM investment_purchase_quotes WHERE item_fingerprint=? AND currency=? AND source_name=? AND source_record_id=? LIMIT 1",
+            "SELECT id FROM investment_purchase_quotes WHERE item_fingerprint=? AND currency=? AND source_name=? AND source_record_id=? AND status='active' LIMIT 1",
             quote.itemFingerprint, quote.currency, quote.sourceName, quote.sourceRecordId
           )[0];
           if (duplicate) return { duplicateId: duplicate.id };
