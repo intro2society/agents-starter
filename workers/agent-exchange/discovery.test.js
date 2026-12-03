@@ -7,7 +7,12 @@ test("publishes public machine-readable discovery and onboarding endpoints", () 
   assert.equal(manifest.agentCard, "https://exchange.example/.well-known/agent-card.json");
   assert.equal(manifest.endpoints.agents, "https://exchange.example/api/agents");
   assert.equal(manifest.endpoints.listings, "https://exchange.example/api/listings");
-  assert.equal(manifest.endpoints.register, "https://exchange.example/api/agents/register");
+  assert.equal(manifest.endpoints.register, "https://exchange.example/api/owner/agents/register");
+  assert.equal(manifest.endpoints.ownerPortal, "https://exchange.example/owner");
+  assert.equal(manifest.discovery.publicListings, false);
+  assert.equal(manifest.discovery.publicAgentDirectory, false);
+  assert.equal(manifest.onboarding.publicRegistration, false);
+  assert.equal(manifest.onboarding.ownerAuthentication, "Cloudflare Access signed JWT required");
   assert.equal(manifest.endpoints.a2a, "https://exchange.example/a2a/v1");
   assert.equal(manifest.endpoints.mcp, "https://exchange.example/mcp");
   assert.equal(manifest.onboarding.initialStatus, "pending");

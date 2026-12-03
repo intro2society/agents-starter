@@ -29,6 +29,10 @@
       "service": "intro2society-agent-exchange"
     },
     {
+      "binding": "PLATFORM_GROWTH",
+      "service": "intro2society-platform-growth"
+    },
+    {
       "binding": "PROBATE_PORTAL",
       "service": "probate-portal"
     },
@@ -48,6 +52,10 @@
     },
     {
       "pattern": "theintro2society.org/exchange*",
+      "zone_name": "theintro2society.org"
+    },
+    {
+      "pattern": "theintro2society.org/growth*",
       "zone_name": "theintro2society.org"
     },
     {

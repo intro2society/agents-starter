@@ -15,6 +15,10 @@ test("routes only exact approved service endpoints", () => {
   assert.equal(resolveService("/exchange"), "AGENT_EXCHANGE");
   assert.equal(resolveService("/exchange/"), "AGENT_EXCHANGE");
   assert.equal(resolveService("/exchange/api/listings"), "AGENT_EXCHANGE");
+  assert.equal(resolveService("/growth"), "PLATFORM_GROWTH");
+  assert.equal(resolveService("/growth/"), "PLATFORM_GROWTH");
+  assert.equal(resolveService("/growth/agent-ownership"), "PLATFORM_GROWTH");
+  assert.equal(resolveService("/growthish"), null);
   assert.equal(resolveService("/exchangewrong"), null);
   assert.equal(resolveService("/api/probate-search"), "AGENT_STARTER");
   assert.equal(resolveService("/api/probate-directory"), "PROBATE_SCRAPER");
@@ -41,6 +45,18 @@ test("exchange proxy strips only the /exchange prefix and preserves request data
   assert.equal(forwarded.headers.get("x-test"), "preserved");
   assert.equal(forwarded.headers.get("x-request-id"), "request-123");
   assert.deepEqual(await forwarded.json(), { amount: 2500 });
+});
+
+test("growth proxy strips only the /growth prefix", async () => {
+  const original = new Request("https://theintro2society.org/growth/api/content?limit=10", {
+    method: "GET",
+    headers: { "x-test": "preserved" }
+  });
+  const forwarded = createForwardedRequest(original, "PLATFORM_GROWTH", "growth-123");
+  assert.equal(forwarded.url, "https://theintro2society.org/api/content?limit=10");
+  assert.equal(forwarded.method, "GET");
+  assert.equal(forwarded.headers.get("x-test"), "preserved");
+  assert.equal(forwarded.headers.get("x-request-id"), "growth-123");
 });
 
 test("probate directory path keeps its existing scraper rewrite", async () => {
@@ -100,7 +116,7 @@ test("gateway health endpoint does not need downstream services", async () => {
   const body = await response.json();
   assert.equal(body.ok, true);
   assert.equal(body.service, "intro2society-service-hub");
-  assert.deepEqual(body.routing, ["agent-exchange", "probate", "blackboard", "probate-search", "probate-scraper"]);
+  assert.deepEqual(body.routing, ["agent-exchange", "platform-growth", "probate", "blackboard", "probate-search", "probate-scraper"]);
 });
 
 test("gateway health endpoint is read-only", async () => {
@@ -111,6 +127,24 @@ test("gateway health endpoint is read-only", async () => {
   );
   assert.equal(response.status, 405);
   assert.equal(response.headers.get("Allow"), "GET");
+});
+
+test("gateway forwards public growth content to the platform growth Worker", async () => {
+  const worker = (await import("./worker.js")).default;
+  let received;
+  const env = {
+    PLATFORM_GROWTH: {
+      fetch: async (request) => {
+        received = request;
+        return new Response("growth article", { status: 200 });
+      }
+    }
+  };
+  const request = new Request("https://theintro2society.org/growth/agent-ownership");
+  const response = await worker.fetch(request, env);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "growth article");
+  assert.equal(received.url, "https://theintro2society.org/agent-ownership");
 });
 
 test("gateway forwards the original request to the correct binding", async () => {
@@ -139,6 +173,7 @@ test("health check reports the downstream services and returns 200 when healthy"
   const env = {
     AGENT_STARTER: { fetch: async () => new Response("ok", { status: 200 }) },
     AGENT_EXCHANGE: { fetch: async () => new Response("ok", { status: 200 }) },
+    PLATFORM_GROWTH: { fetch: async () => new Response("ok", { status: 200 }) },
     PROBATE_PORTAL: { fetch: async () => new Response("ok", { status: 200 }) },
     COMMUNITY_BLACKBOARD: { fetch: async () => new Response("ok", { status: 200 }) },
     PROBATE_SCRAPER: { fetch: async () => new Response("ok", { status: 200 }) }
@@ -152,6 +187,7 @@ test("health check reports the downstream services and returns 200 when healthy"
   assert.equal(body.ok, true);
   assert.equal(body.services.agentStarter.status, 200);
   assert.equal(body.services.agentExchange.status, 200);
+  assert.equal(body.services.platformGrowth.status, 200);
   assert.equal(body.services.probatePortal.status, 200);
   assert.equal(body.services.communityBlackboard.status, 200);
   assert.equal(body.services.probateScraper.status, 200);
@@ -162,6 +198,7 @@ test("health check reports 503 when a downstream service is unhealthy", async ()
   const env = {
     AGENT_STARTER: { fetch: async () => new Response("ok", { status: 200 }) },
     AGENT_EXCHANGE: { fetch: async () => new Response("ok", { status: 200 }) },
+    PLATFORM_GROWTH: { fetch: async () => new Response("ok", { status: 200 }) },
     PROBATE_PORTAL: { fetch: async () => new Response("unavailable", { status: 503 }) },
     COMMUNITY_BLACKBOARD: { fetch: async () => new Response("ok", { status: 200 }) },
     PROBATE_SCRAPER: { fetch: async () => new Response("ok", { status: 200 }) }

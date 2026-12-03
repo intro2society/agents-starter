@@ -80,6 +80,15 @@ jobs:
       - name: Test atomic commission beneficiary audit
         run: node --test workers/agent-exchange/commission-audit.test.js
 
+      - name: Test Cloudflare Access owner JWT verification
+        run: node --test workers/agent-exchange/owner-auth.test.js
+
+      - name: Test private owner portal routes
+        run: node --test workers/agent-exchange/owner-page.test.js
+
+      - name: Test owner-granted agent scopes and spending budgets
+        run: node --test workers/agent-exchange/owner-permissions.test.js
+
       - name: Test Agent Exchange public discovery manifest
         run: node --test workers/agent-exchange/discovery.test.js
 
@@ -100,6 +109,15 @@ jobs:
 
       - name: Validate Agent Exchange Wrangler configuration
         run: npx wrangler deploy --dry-run --config wrangler.exchange.jsonc
+
+      - name: Validate platform growth Wrangler configuration
+        run: npx wrangler deploy --dry-run --config wrangler.growth.jsonc
+
+      - name: Test platform growth content safety
+        run: node --test workers/platform-growth/content.test.js
+
+      - name: Test private platform growth console
+        run: node --test workers/platform-growth/admin-page.test.js
 
       - name: Run local Agent Exchange HTTP integration smoke test
         run: node --test workers/agent-exchange/worker.integration.test.js

@@ -102,6 +102,26 @@ test("Agent Exchange Worker serves local HTTP routes with strict CORS and admin 
   });
   assert.equal(rejectedOrigin.status, 403);
 
+  const publicAgents = await fetch(`${base}/api/agents`);
+  assert.equal(publicAgents.status, 401);
+  const publicListings = await fetch(`${base}/api/listings`);
+  assert.equal(publicListings.status, 401);
+  const publicRegistration = await fetch(`${base}/api/agents/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Unowned", description: "test", endpoint: "https://agent.example" })
+  });
+  assert.equal(publicRegistration.status, 403);
+  assert.equal((await publicRegistration.json()).ownerPortal, "/owner");
+  const ownerPage = await fetch(`${base}/owner`);
+  assert.equal(ownerPage.status, 401);
+  const ownerApi = await fetch(`${base}/api/owner/me`);
+  assert.equal(ownerApi.status, 401);
+  const publicLanding = await fetch(`${base}/`);
+  assert.equal(publicLanding.status, 404);
+  const publicAdminPage = await fetch(`${base}/admin`);
+  assert.equal(publicAdminPage.status, 404);
+
   const adminAudit = await fetch(`${base}/api/admin/platform-fee/audit`);
   assert.equal(adminAudit.status, 401);
 });

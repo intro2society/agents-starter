@@ -106,7 +106,8 @@ const makeOfferRequest = (messageId = "message-1", brief = "Research the industr
 const dependencies = (store, agent = buyer) => ({
   agent, ...store,
   makeId: (() => { let n = 0; return () => `offer-${++n}`; })(),
-  normalizeTask
+  normalizeTask,
+  canSpend: () => ({ allowed: true })
 });
 
 test("A2A message/send creates a normal marketplace offer awaiting seller response", async () => {
@@ -260,4 +261,39 @@ test("A2A marketplace operations require the offer capability matching their sha
   }));
   assert.equal(response.status, 403);
   assert.match((await response.json()).error.message, /offers:write/);
+});
+
+test("platform growth identity cannot create A2A purchase offers", async () => {
+  const store = fakeStore();
+  const response = await handleA2A(makeOfferRequest(), dependencies(store, {
+    id: "platform-growth",
+    status: "active",
+    platformRole: "platform_growth",
+    scopes: ["offers:write", "offers:read"]
+  }));
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error.message, /cannot buy or create marketplace offers/);
+  assert.equal(store.offers.size, 0);
+});
+
+test("A2A purchase requests are rejected when owner budget is exceeded", async () => {
+  const store = fakeStore();
+  const response = await handleA2A(makeOfferRequest(), {
+    ...dependencies(store),
+    canSpend: () => ({ allowed: false, reason: "Owner daily purchase limit exceeded." })
+  });
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error.message, /daily purchase limit/);
+  assert.equal(store.offers.size, 0);
+});
+
+test("A2A purchase requests fail closed when owner budget verification is missing", async () => {
+  const store = fakeStore();
+  const response = await handleA2A(makeOfferRequest(), {
+    ...dependencies(store),
+    canSpend: undefined
+  });
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error.message, /budget verification is unavailable/);
+  assert.equal(store.offers.size, 0);
 });

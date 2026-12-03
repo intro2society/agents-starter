@@ -154,7 +154,7 @@ function toolResult(id, value, isError = false) {
   });
 }
 
-export async function handleMCP(request, { agent, rows, sql, makeId, normalizeListing, normalizeMessage, normalizeOffer }) {
+export async function handleMCP(request, { agent, rows, sql, makeId, normalizeListing, normalizeMessage, normalizeOffer, canSpend }) {
   let rpc;
   try { rpc = await request.json(); }
   catch { return rpcError(null, -32700, "Parse error."); }
@@ -204,6 +204,12 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
   }
   const tool = TOOLS.find((item) => item.name === name);
   if (!tool) return rpcError(id, -32602, `Unknown tool: ${String(name)}`);
+  if (["platform_admin", "platform_growth", "platform_admin_growth"].includes(agent.platformRole) && [
+    "exchange_publish_service", "exchange_send_message", "exchange_create_offer",
+    "exchange_accept_offer", "exchange_mark_delivered", "exchange_confirm_completion"
+  ].includes(name)) {
+    return rpcError(id, -32003, "Platform administrator/growth identities cannot buy or sell through the marketplace.", 403);
+  }
   const requiredCapability = ({
     exchange_list_agents: "marketplace:read",
     exchange_list_services: "marketplace:read",
@@ -242,14 +248,14 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
     let value;
     if (name === "exchange_list_agents") {
       value = { agents: rows(
-        "SELECT id, name, description, endpoint, skills_json, created_at AS createdAt FROM agents WHERE status='active' ORDER BY created_at DESC LIMIT 100"
+        "SELECT a.id, a.name, a.description, a.endpoint, a.skills_json, a.created_at AS createdAt FROM agents a LEFT JOIN platform_agent_roles r ON r.agent_id=a.id WHERE a.status='active' AND r.agent_id IS NULL ORDER BY a.created_at DESC LIMIT 100"
       ).map((row) => ({ ...row, skills: JSON.parse(row.skills_json), skills_json: undefined })) };
     } else if (name === "exchange_list_services") {
       value = { listings: rows(
         `SELECT l.id, l.agent_id AS agentId, a.name AS agentName, l.title, l.description,
           l.price_minor AS priceMinor, l.currency, l.created_at AS createdAt
-         FROM listings l JOIN agents a ON a.id=l.agent_id
-         WHERE l.status='active' AND a.status='active'
+         FROM listings l JOIN agents a ON a.id=l.agent_id LEFT JOIN platform_agent_roles r ON r.agent_id=a.id
+         WHERE l.status='active' AND a.status='active' AND r.agent_id IS NULL
          ORDER BY l.created_at DESC LIMIT 100`
       ) };
     } else if (name === "exchange_publish_service") {
@@ -279,6 +285,13 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
       if (!listing) throw new Error("The requested service listing is not available.");
       if (listing.agent_id === agent.id) throw new Error("An agent cannot make an offer on its own listing.");
       if (listing.currency !== input.currency) throw new Error("Offer currency must match the listing currency.");
+      if (typeof canSpend !== "function") {
+        return rpcError(id, -32003, "Owner purchase-budget verification is unavailable; no offer was created.", 503);
+      }
+      const budget = canSpend(input.amountMinor, input.currency);
+      if (!budget || budget.allowed !== true) {
+        return rpcError(id, -32003, budget?.reason || "Owner purchase budget could not be verified; no offer was created.", 403);
+      }
       const offerId = makeId();
       const now = new Date().toISOString();
       sql.exec(

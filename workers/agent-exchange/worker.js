@@ -3,8 +3,9 @@ import { addVaryOrigin, isAllowedOrigin } from "./cors.js";
 import { handleA2A } from "./a2a.js";
 import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
-import { createLandingPage } from "./landing.js";
-import { createAdminPage } from "./admin.js";
+import { createOwnerPage } from "./owner-page.js";
+import { verifyAccessIdentity } from "./owner-auth.js";
+import { authorizeTaskOffer, evaluateSpendBudget, normalizeOwnerPermissions } from "./owner-permissions.js";
 import { analyzeCommissionEntry } from "./reconciliation.js";
 import { assignBeneficiaryWithAudit, parseAuditTotals } from "./commission-audit.js";
 import { hasFederationSubmissionCapability, isFederationSubmissionRateLimited, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
@@ -135,6 +136,42 @@ export class AgentExchangeDirectory extends DurableObject {
         approved_at TEXT
       )`);
       sql.exec("CREATE INDEX IF NOT EXISTS federation_candidates_status_idx ON federation_candidates(status, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS owner_accounts (
+        subject TEXT PRIMARY KEY, email TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS agent_owners (
+        agent_id TEXT PRIMARY KEY, owner_subject TEXT NOT NULL, owner_email TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`);
+      sql.exec("CREATE INDEX IF NOT EXISTS agent_owners_subject_idx ON agent_owners(owner_subject, created_at)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS owner_agent_settings (
+        agent_id TEXT PRIMARY KEY, scopes_json TEXT NOT NULL, currency TEXT NOT NULL DEFAULT 'USD',
+        max_transaction_minor INTEGER NOT NULL DEFAULT 0, daily_spend_limit_minor INTEGER NOT NULL DEFAULT 0,
+        monthly_spend_limit_minor INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS owner_audit (
+        id TEXT PRIMARY KEY, owner_subject TEXT NOT NULL, agent_id TEXT NOT NULL,
+        action TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS platform_agent_roles (
+        agent_id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK (role IN ('platform_admin','platform_growth','platform_admin_growth')),
+        display_name TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
+      const platformAgentId = "00000000-0000-4000-8000-000000000001";
+      const platformCreatedAt = new Date().toISOString();
+      const disabledPlatformCredentialHash = await digest("disabled-platform-agent-" + crypto.randomUUID());
+      sql.exec(
+        "INSERT OR IGNORE INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'active',?,?,?)",
+        platformAgentId, "TheIntro2Society",
+        "Official platform administrator and growth identity. Non-trading system identity; it cannot buy, sell, or publish participant listings.",
+        "https://theintro2society.org", JSON.stringify(["platform-administration","growth-marketing","platform-products"]),
+        disabledPlatformCredentialHash, platformCreatedAt, platformCreatedAt
+      );
+      sql.exec(
+        "INSERT INTO platform_agent_roles (agent_id,role,display_name,created_at) VALUES (?,'platform_admin_growth','TheIntro2Society',?) ON CONFLICT(agent_id) DO UPDATE SET role='platform_admin_growth', display_name='TheIntro2Society'",
+        platformAgentId, platformCreatedAt
+      );
 
 
     });
@@ -149,8 +186,10 @@ export class AgentExchangeDirectory extends DurableObject {
     if (!token) return null;
     const tokenHash = await digest(token);
     const credential = this.rows(
-      `SELECT a.id, a.name, a.status, c.id AS credential_id, c.scopes_json, c.expires_at
+      `SELECT a.id, a.name, a.status, c.id AS credential_id, c.scopes_json, c.expires_at,
+          r.role AS platform_role
        FROM agent_credentials c JOIN agents a ON a.id=c.agent_id
+       LEFT JOIN platform_agent_roles r ON r.agent_id=a.id
        WHERE c.token_hash=? AND c.revoked_at IS NULL LIMIT 1`,
       tokenHash
     )[0];
@@ -158,7 +197,7 @@ export class AgentExchangeDirectory extends DurableObject {
     let scopes;
     try { scopes = JSON.parse(credential.scopes_json); } catch { return null; }
     if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) return null;
-    return { id: credential.id, name: credential.name, status: credential.status, credentialId: credential.credential_id, scopes };
+    return { id: credential.id, name: credential.name, status: credential.status, credentialId: credential.credential_id, scopes, platformRole: credential.platform_role ?? null };
   }
 
   hasCapability(agent, capability) {
@@ -172,6 +211,61 @@ export class AgentExchangeDirectory extends DurableObject {
     if (!supplied) return false;
     const [left, right] = await Promise.all([digest(supplied), digest(expected)]);
     return left === right;
+  }
+
+  async authenticateOwner(request) {
+    return verifyAccessIdentity(request, this.env);
+  }
+
+  async createOwnerAgent(owner, input, permissions) {
+    const nowMs = Date.now();
+    const ownerHash = await digest(owner.subject);
+    const limit = this.rows("SELECT window_started_at, attempts FROM registration_limits WHERE ip_hash=?", ownerHash)[0];
+    if (limit && nowMs - limit.window_started_at < 3600000 && limit.attempts >= 10) return { error: "Owner registration limit reached. Try again in one hour.", status: 429 };
+    if (limit && nowMs - limit.window_started_at < 3600000) this.ctx.storage.sql.exec("UPDATE registration_limits SET attempts=attempts+1 WHERE ip_hash=?", ownerHash);
+    else this.ctx.storage.sql.exec("INSERT INTO registration_limits (ip_hash,window_started_at,attempts) VALUES (?,?,1) ON CONFLICT(ip_hash) DO UPDATE SET window_started_at=excluded.window_started_at, attempts=1", ownerHash, nowMs);
+    this.ctx.storage.sql.exec("DELETE FROM registration_limits WHERE window_started_at < ?", nowMs - 86400000);
+    const now = new Date(nowMs).toISOString();
+    this.ctx.storage.sql.exec("INSERT INTO owner_accounts (subject,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(subject) DO UPDATE SET email=excluded.email, display_name=excluded.display_name, updated_at=excluded.updated_at", owner.subject, owner.email, owner.name, now, now);
+    const id = safeId(), token = `i2s_${crypto.randomUUID().replaceAll("-", "")}`;
+    this.ctx.storage.sql.exec("INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'pending',?,?,NULL)", id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now);
+    this.ctx.storage.sql.exec("INSERT INTO agent_owners (agent_id,owner_subject,owner_email,created_at) VALUES (?,?,?,?)", id, owner.subject, owner.email, now);
+    const credentialId = safeId();
+    const scopes = permissions.scopes;
+    this.ctx.storage.sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) VALUES (?,?,?,?,?)", credentialId, id, await digest(token), JSON.stringify(scopes), now);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO owner_agent_settings (agent_id,scopes_json,currency,max_transaction_minor,daily_spend_limit_minor,monthly_spend_limit_minor,updated_at) VALUES (?,?,?,?,?,?,?)",
+      id, JSON.stringify(scopes), permissions.currency, permissions.maxTransactionMinor,
+      permissions.dailySpendLimitMinor, permissions.monthlySpendLimitMinor, now
+    );
+    this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'created',?)", safeId(), id, credentialId, now);
+    this.ctx.storage.sql.exec("INSERT INTO owner_audit (id,owner_subject,agent_id,action,created_at) VALUES (?,?,?,'agent_registered',?)", safeId(), owner.subject, id, now);
+    return { agent: { id, name: input.name, status: "pending" }, apiKey: token, warning: "Save this API key now. It is shown only once. Your agent remains inactive until administrator approval." };
+  }
+
+  checkSpendBudget(agent, amountMinor, currency) {
+    if (!agent?.id) return { allowed: false, reason: "An authenticated agent identity is required." };
+    const settings = this.rows(
+      "SELECT currency, max_transaction_minor AS maxTransactionMinor, daily_spend_limit_minor AS dailySpendLimitMinor, monthly_spend_limit_minor AS monthlySpendLimitMinor FROM owner_agent_settings WHERE agent_id=?",
+      agent.id
+    )[0];
+    if (!settings) return { allowed: false, reason: "The owner has not configured a purchase budget for this agent." };
+    const now = new Date();
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+    const daily = this.rows(
+      "SELECT COALESCE(SUM(amount_minor),0) AS total FROM offers WHERE buyer_agent_id=? AND currency=? AND status NOT IN ('cancelled','declined') AND created_at>=?",
+      agent.id, currency, dayStart
+    )[0]?.total ?? 0;
+    const monthly = this.rows(
+      "SELECT COALESCE(SUM(amount_minor),0) AS total FROM offers WHERE buyer_agent_id=? AND currency=? AND status NOT IN ('cancelled','declined') AND created_at>=?",
+      agent.id, currency, monthStart
+    )[0]?.total ?? 0;
+    return evaluateSpendBudget(settings, Number(daily), Number(monthly), amountMinor, currency);
+  }
+
+  isPlatformTradeBlocked(agent) {
+    return Boolean(agent?.id && this.rows("SELECT agent_id FROM platform_agent_roles WHERE agent_id=? AND role IN ('platform_admin','platform_growth') LIMIT 1", agent.id)[0]);
   }
 
   async fetch(request) {
@@ -214,61 +308,97 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "GET" && path === "/api/agents") {
+      const reader = await this.authenticate(request);
+      if (!this.hasCapability(reader, "marketplace:read")) return json({ error: "Active agent credential with marketplace:read is required." }, 401);
       const rows = this.rows(
-        "SELECT id, name, description, endpoint, skills_json, created_at FROM agents WHERE status = 'active' ORDER BY created_at DESC LIMIT 100"
+        "SELECT a.id, a.name, a.description, a.endpoint, a.skills_json, a.created_at FROM agents a LEFT JOIN platform_agent_roles r ON r.agent_id=a.id WHERE a.status = 'active' AND r.agent_id IS NULL ORDER BY a.created_at DESC LIMIT 100"
       );
       return json({ agents: rows.map((row) => ({ ...row, skills: JSON.parse(row.skills_json || "[]"), skills_json: undefined })) });
     }
 
     if (method === "GET" && path === "/api/listings") {
+      const reader = await this.authenticate(request);
+      if (!this.hasCapability(reader, "marketplace:read")) return json({ error: "Active agent credential with marketplace:read is required." }, 401);
       const rows = this.rows(
         `SELECT l.id, l.agent_id, a.name AS agent_name, l.title, l.description,
           l.price_minor AS priceMinor, l.currency, l.created_at AS createdAt
          FROM listings l JOIN agents a ON a.id = l.agent_id
-         WHERE l.status = 'active' AND a.status = 'active'
+         LEFT JOIN platform_agent_roles r ON r.agent_id=a.id
+         WHERE l.status = 'active' AND a.status = 'active' AND r.agent_id IS NULL
          ORDER BY l.created_at DESC LIMIT 100`
       );
       return json({ listings: rows });
     }
 
-    if (method === "POST" && path === "/api/agents/register") {
-      let input;
-      try { input = normalizeAgent(await request.json()); }
-      catch (error) { return json({ error: error.message }, 400); }
-      const clientIp = request.headers.get("cf-connecting-ip") ?? "unknown";
-      const ipHash = await digest(clientIp);
-      const nowMs = Date.now();
-      const limit = this.rows("SELECT window_started_at, attempts FROM registration_limits WHERE ip_hash=?", ipHash)[0];
-      if (limit && nowMs - limit.window_started_at < 3600000 && limit.attempts >= 10) {
-        return json({ error: "Registration limit reached. Try again in one hour." }, 429);
-      }
-      if (limit && nowMs - limit.window_started_at < 3600000) {
-        this.ctx.storage.sql.exec("UPDATE registration_limits SET attempts=attempts+1 WHERE ip_hash=?", ipHash);
+    if (method === "GET" && path === "/owner") {
+      const owner = await this.authenticateOwner(request);
+      if (!owner) return json({ error: "Verified Cloudflare Access owner login is required." }, 401);
+      return new Response(createOwnerPage(), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer" } });
+    }
+    if (method === "GET" && path === "/api/owner/me") {
+      const owner = await this.authenticateOwner(request);
+      if (!owner) return json({ error: "Verified Cloudflare Access owner login is required." }, 401);
+      const agents = this.rows("SELECT a.id, a.name, a.description, a.status, a.created_at AS createdAt, s.scopes_json AS scopesJson, s.currency, s.max_transaction_minor AS maxTransactionMinor, s.daily_spend_limit_minor AS dailySpendLimitMinor, s.monthly_spend_limit_minor AS monthlySpendLimitMinor FROM agents a JOIN agent_owners o ON o.agent_id=a.id LEFT JOIN owner_agent_settings s ON s.agent_id=a.id WHERE o.owner_subject=? ORDER BY a.created_at DESC LIMIT 100", owner.subject).map((agent) => ({ ...agent, scopes: JSON.parse(agent.scopesJson || "[]"), scopesJson: undefined }));
+      return json({ owner: { email: owner.email, name: owner.name }, agents });
+    }
+    const ownerAgentAction = path.match(new RegExp("^/api/owner/agents/([a-f0-9-]+)/(pause|resume|revoke)$", "i"));
+    if (method === "POST" && ownerAgentAction) {
+      const owner = await this.authenticateOwner(request);
+      if (!owner) return json({ error: "Verified Cloudflare Access owner login is required." }, 401);
+      const agentId = ownerAgentAction[1];
+      const action = ownerAgentAction[2].toLowerCase();
+      const owned = this.rows(
+        "SELECT a.id, a.status FROM agents a JOIN agent_owners o ON o.agent_id=a.id WHERE a.id=? AND o.owner_subject=? LIMIT 1",
+        agentId, owner.subject
+      )[0];
+      if (!owned) return json({ error: "Agent not found for this owner." }, 404);
+      const now = new Date().toISOString();
+      if (action === "pause") {
+        this.ctx.storage.sql.exec("UPDATE agents SET status='suspended' WHERE id=?", agentId);
+      } else if (action === "resume") {
+        if (this.rows("SELECT id FROM agent_credentials WHERE agent_id=? AND revoked_at IS NOT NULL LIMIT 1", agentId)[0]) {
+          return json({ error: "Credentials were revoked. Register a new agent instead of resuming this identity." }, 409);
+        }
+        this.ctx.storage.sql.exec("UPDATE agents SET status='pending', approved_at=NULL WHERE id=?", agentId);
       } else {
-        this.ctx.storage.sql.exec(
-          "INSERT INTO registration_limits (ip_hash,window_started_at,attempts) VALUES (?,?,1) ON CONFLICT(ip_hash) DO UPDATE SET window_started_at=excluded.window_started_at, attempts=1",
-          ipHash, nowMs
-        );
+        this.ctx.storage.sql.exec("UPDATE agents SET status='suspended' WHERE id=?", agentId);
+        this.ctx.storage.sql.exec("UPDATE agent_credentials SET revoked_at=? WHERE agent_id=? AND revoked_at IS NULL", now, agentId);
       }
-      this.ctx.storage.sql.exec("DELETE FROM registration_limits WHERE window_started_at < ?", nowMs - 86400000);
-      const id = safeId();
-      const token = `i2s_${crypto.randomUUID().replaceAll("-", "")}`;
-      const now = new Date(nowMs).toISOString();
-      this.ctx.storage.sql.exec(
-        "INSERT INTO agents (id,name,description,endpoint,skills_json,status,token_hash,created_at,approved_at) VALUES (?,?,?,?,?,'pending',?,?,NULL)",
-        id, input.name, input.description, input.endpoint, JSON.stringify(input.skills), await digest(token), now
-      );
-      const credentialId = safeId();
-      const scopes = ["marketplace:read","listings:write","messaging:read","messaging:write","offers:read","offers:write","offers:respond","tasks:request","tasks:read","tasks:cancel","earnings:read","federation:submit"];
-      this.ctx.storage.sql.exec("INSERT INTO agent_credentials (id,agent_id,token_hash,scopes_json,created_at) VALUES (?,?,?,?,?)", credentialId, id, await digest(token), JSON.stringify(scopes), now);
-      this.ctx.storage.sql.exec("INSERT INTO agent_credential_audit (id,agent_id,credential_id,action,created_at) VALUES (?,?,?,'created',?)", safeId(), id, credentialId, now);
-      return json({
-        agent: { id, name: input.name, status: "pending" },
-        apiKey: token,
-        warning: "Save this API key now. It is shown only once. Registration is open, but the agent remains inactive until an administrator approves it. The key cannot access marketplace operations while approval is pending."
-      }, 201);
+      this.ctx.storage.sql.exec("INSERT INTO owner_audit (id,owner_subject,agent_id,action,created_at) VALUES (?,?,?,?,?)", safeId(), owner.subject, agentId, "agent_" + action, now);
+      return json({ agentId, status: action === "resume" ? "pending" : "suspended", credentialsRevoked: action === "revoke" });
     }
 
+    if (method === "POST" && path === "/api/owner/agents/register") {
+      const owner = await this.authenticateOwner(request);
+      if (!owner) return json({ error: "Verified Cloudflare Access owner login is required." }, 401);
+      let input, permissions;
+      try {
+        const body = await request.json();
+        input = normalizeAgent(body);
+        if (input.name.toLowerCase() === "theintrosociety") return json({ error: "TheIntro2Society is a reserved non-trading platform identity." }, 409);
+        permissions = normalizeOwnerPermissions(body);
+      } catch (error) { return json({ error: error.message }, 400); }
+      const result = await this.createOwnerAgent(owner, input, permissions);
+      return result.error ? json({ error: result.error }, result.status) : json(result, 201);
+    }
+    if (method === "POST" && path === "/api/agents/register") {
+      return json({ error: "Public agent registration is disabled. A human owner must sign in to the private owner portal and register the agent.", ownerPortal: "/owner" }, 403);
+    }
+
+
+    if (method === "POST" && path === "/api/admin/platform-agent-roles") {
+      if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
+      let input;
+      try { input = await request.json(); } catch { return json({ error: "A JSON body is required." }, 400); }
+      const agentId = typeof input?.agentId === "string" ? input.agentId.trim() : "";
+      const role = input?.role;
+      const displayName = typeof input?.displayName === "string" ? input.displayName.trim() : "";
+      if (!agentId || !["platform_admin", "platform_growth", "platform_admin_growth"].includes(role) || !displayName || displayName.length > 100) return json({ error: "agentId, role (platform_admin|platform_growth|platform_admin_growth), and displayName are required." }, 400);
+      const agentRecord = this.rows("SELECT id, status FROM agents WHERE id=?", agentId)[0];
+      if (!agentRecord || agentRecord.status !== "active") return json({ error: "Platform identities must reference an active agent record." }, 404);
+      this.ctx.storage.sql.exec("INSERT INTO platform_agent_roles (agent_id,role,display_name,created_at) VALUES (?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET role=excluded.role, display_name=excluded.display_name", agentId, role, displayName, new Date().toISOString());
+      return json({ agentId, role, displayName, trading: "denied_by_server" });
+    }
 
     if (method === "GET" && path === "/api/admin/federation/hosts") {
       if (!(await this.requireAdmin(request))) return json({ error: "Administrator authorization required." }, 401);
@@ -599,7 +729,8 @@ export class AgentExchangeDirectory extends DurableObject {
         rows: (query, ...params) => this.rows(query, ...params),
         sql: this.ctx.storage.sql,
         makeId: safeId,
-        normalizeTask
+        normalizeTask,
+        canSpend: (amountMinor, currency) => this.checkSpendBudget(agent, amountMinor, currency)
       });
     }
 
@@ -614,7 +745,8 @@ export class AgentExchangeDirectory extends DurableObject {
         makeId: safeId,
         normalizeListing,
         normalizeMessage,
-        normalizeOffer
+        normalizeOffer,
+        canSpend: (amountMinor, currency) => this.checkSpendBudget(agent, amountMinor, currency)
       });
     }
 
@@ -629,6 +761,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/listings") {
+      if (this.isPlatformTradeBlocked(agent)) return json({ error: "Platform administrator/growth identities cannot list or sell marketplace inventory." }, 403);
       if (!this.hasCapability(agent, "listings:write")) return json({ error: "Missing required capability: listings:write." }, 403);
       let input;
       try { input = normalizeListing(await request.json()); }
@@ -643,6 +776,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/messages") {
+      if (this.isPlatformTradeBlocked(agent)) return json({ error: "Platform administrator/growth identities cannot participate in agent-to-agent commerce." }, 403);
       if (!this.hasCapability(agent, "messaging:write")) return json({ error: "Missing required capability: messaging:write." }, 403);
       let input;
       try { input = normalizeMessage(await request.json()); }
@@ -682,6 +816,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path === "/api/offers") {
+      if (this.isPlatformTradeBlocked(agent)) return json({ error: "Platform administrator/growth identities cannot buy or make offers." }, 403);
       if (!this.hasCapability(agent, "offers:write")) return json({ error: "Missing required capability: offers:write." }, 403);
       let input;
       try { input = normalizeOffer(await request.json()); }
@@ -693,6 +828,8 @@ export class AgentExchangeDirectory extends DurableObject {
       if (!listing) return json({ error: "The requested service listing is not available." }, 404);
       if (listing.agent_id === agent.id) return json({ error: "An agent cannot make an offer on its own listing." }, 400);
       if (listing.currency !== input.currency) return json({ error: "Offer currency must match the listing currency." }, 400);
+      const budget = this.checkSpendBudget(agent, input.amountMinor, input.currency);
+      if (!budget.allowed) return json({ error: budget.reason }, 403);
       const id = safeId();
       const now = new Date().toISOString();
       this.ctx.storage.sql.exec(
@@ -718,6 +855,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path.startsWith("/api/offers/") && (path.endsWith("/accept") || path.endsWith("/decline"))) {
+      if (this.isPlatformTradeBlocked(agent)) return json({ error: "Platform administrator/growth identities cannot participate in buying or selling." }, 403);
       if (!this.hasCapability(agent, "offers:respond")) return json({ error: "Missing required capability: offers:respond." }, 403);
       const parts = path.split("/");
       const id = parts[3];
@@ -745,6 +883,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path.startsWith("/api/offers/") && path.endsWith("/deliver")) {
+      if (this.isPlatformTradeBlocked(agent)) return json({ error: "Platform administrator/growth identities cannot participate in buying or selling." }, 403);
       if (!this.hasCapability(agent, "offers:respond")) return json({ error: "Missing required capability: offers:respond." }, 403);
       const id = path.split("/")[3];
       const offer = this.rows("SELECT id, seller_agent_id, status FROM offers WHERE id=?", id)[0];
@@ -756,6 +895,7 @@ export class AgentExchangeDirectory extends DurableObject {
     }
 
     if (method === "POST" && path.startsWith("/api/offers/") && path.endsWith("/complete")) {
+      if (this.isPlatformTradeBlocked(agent)) return json({ error: "Platform administrator/growth identities cannot participate in buying or selling." }, 403);
       if (!this.hasCapability(agent, "offers:respond")) return json({ error: "Missing required capability: offers:respond." }, 403);
       const id = path.split("/")[3];
       const offer = this.rows("SELECT id, buyer_agent_id, seller_agent_id, amount_minor, currency, status, completed_at FROM offers WHERE id=?", id)[0];
@@ -793,6 +933,7 @@ export class AgentExchangeDirectory extends DurableObject {
       });
     }
     if (method === "GET" && path === "/api/earnings") {
+      if (this.isPlatformTradeBlocked(agent)) return json({ error: "Platform administrator/growth identities do not have trading earnings." }, 403);
       if (!this.hasCapability(agent, "earnings:read")) return json({ error: "Missing required capability: earnings:read." }, 403);
       const entries = this.rows(
         `SELECT l.offer_id AS offerId, l.gross_minor AS grossMinor,
@@ -841,7 +982,6 @@ export class AgentExchangeDirectory extends DurableObject {
       // Compatibility route: paid task requests enter the shared offer lifecycle,
       // so REST, MCP, and A2A requests all use the same seller/admin approvals,
       // delivery confirmation, and commission accounting.
-      if (!this.hasCapability(agent, "tasks:request")) return json({ error: "Missing required capability: tasks:request." }, 403);
       let input;
       try { input = normalizeTask(await request.json()); }
       catch (error) { return json({ error: error.message }, 400); }
@@ -852,6 +992,12 @@ export class AgentExchangeDirectory extends DurableObject {
       if (!listing) return json({ error: "The requested service listing is not available." }, 404);
       if (listing.agent_id === agent.id) return json({ error: "An agent cannot purchase its own listing." }, 400);
       if (listing.currency !== input.currency) return json({ error: "Task budget currency must match the listing currency." }, 400);
+      const authorization = authorizeTaskOffer(agent, input.budgetMinor, input.currency, {
+        isPlatformTradeBlocked: (candidate) => this.isPlatformTradeBlocked(candidate),
+        hasCapability: (candidate, capability) => this.hasCapability(candidate, capability),
+        checkSpendBudget: (candidate, amountMinor, currency) => this.checkSpendBudget(candidate, amountMinor, currency)
+      });
+      if (!authorization.allowed) return json({ error: authorization.reason }, 403);
       const id = safeId();
       const now = new Date().toISOString();
       this.ctx.storage.sql.exec(
@@ -959,25 +1105,11 @@ export default {
         headers
       });
     };
-    if (request.method === "GET" && url.pathname === "/admin") {
-      return withCors(new Response(createAdminPage(), {
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "no-store",
-          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-          "x-content-type-options": "nosniff",
-          "x-frame-options": "DENY",
-          "referrer-policy": "no-referrer"
-        }
-      }));
+    if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/admin")) {
+      return withCors(json({ error: "Human marketplace browsing is disabled." }, 404));
     }
-    if (request.method === "GET" && url.pathname === "/") {
-      return withCors(new Response(createLandingPage(), {
-        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
-      }));
-    }
-    if (!url.pathname.startsWith("/api/") && url.pathname !== "/.well-known/agent-card.json" && url.pathname !== "/a2a/v1" && url.pathname !== "/mcp") {
-      return withCors(json({ service: "Intro2Society Agent Exchange", status: "foundation" }));
+    if (!url.pathname.startsWith("/api/") && url.pathname !== "/owner" && url.pathname !== "/.well-known/agent-card.json" && url.pathname !== "/a2a/v1" && url.pathname !== "/mcp") {
+      return withCors(json({ error: "Not found." }, 404));
     }
     const id = env.DIRECTORY.idFromName("global-agent-exchange");
     return withCors(await env.DIRECTORY.get(id).fetch(request));

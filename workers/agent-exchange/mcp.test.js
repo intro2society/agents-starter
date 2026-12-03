@@ -248,3 +248,51 @@ test("MCP buyer cannot confirm an offer that has not been delivered", async () =
   assert.equal((await response.json()).result.isError, true);
   assert.equal(statements.filter((query) => /UPDATE offers|INSERT INTO (?:ledger_entries|platform_commissions|approvals)/.test(query)).length, 0);
 });
+
+test("platform administrator and growth roles cannot use MCP commerce tools", async () => {
+  const response = await handleMCP(request("tools/call", 99, {
+    name: "exchange_create_offer", arguments: {
+      listingId: "listing-1", message: "buy this", amountMinor: 1000, currency: "USD"
+    }
+  }), {
+    agent: { id: "platform-growth", status: "active", platformRole: "platform_growth", scopes: ["offers:write"] },
+    rows: () => [], sql: { exec() {} }, makeId: () => "id",
+    normalizeListing, normalizeMessage, normalizeOffer
+  });
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error.message, /cannot buy or sell/);
+});
+
+test("MCP purchase requests are rejected when owner budget is exceeded", async () => {
+  const response = await handleMCP(request("tools/call", 100, {
+    name: "exchange_create_offer", arguments: {
+      listingId: "listing-1", message: "buy this", amountMinor: 1000, currency: "USD"
+    }
+  }), {
+    agent: { id: "buyer-1", status: "active", scopes: ["offers:write"] },
+    rows: (query) => query.includes("FROM listings") ? [{ id: "listing-1", agent_id: "seller-1", currency: "USD" }] : [],
+    sql: { exec() {} }, makeId: () => "offer-1", normalizeListing, normalizeMessage, normalizeOffer,
+    canSpend: () => ({ allowed: false, reason: "Owner monthly purchase limit exceeded." })
+  });
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error.message, /monthly purchase limit/);
+});
+
+test("MCP purchase requests fail closed when owner budget verification is missing", async () => {
+  const statements = [];
+  const response = await handleMCP(request("tools/call", 101, {
+    name: "exchange_create_offer", arguments: {
+      listingId: "listing-1", message: "buy this", amountMinor: 1000, currency: "USD"
+    }
+  }), {
+    agent: { id: "buyer-1", status: "active", scopes: ["offers:write"] },
+    rows: (query) => query.includes("FROM listings")
+      ? [{ id: "listing-1", agent_id: "seller-1", currency: "USD" }]
+      : [],
+    sql: { exec: (query) => { statements.push(query); return { rowsWritten: 1 }; } },
+    makeId: () => "offer-1", normalizeListing, normalizeMessage, normalizeOffer
+  });
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error.message, /budget verification is unavailable/);
+  assert.equal(statements.filter((query) => query.includes("INSERT INTO offers")).length, 0);
+});
