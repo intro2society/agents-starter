@@ -5,7 +5,7 @@ import { handleMCP } from "./mcp.js";
 import { createDiscoveryManifest } from "./discovery.js";
 import { createOwnerPage } from "./owner-page.js";
 import { verifyAccessIdentity } from "./owner-auth.js";
-import { evaluateSpendBudget, normalizeOwnerPermissions } from "./owner-permissions.js";
+import { authorizeTaskOffer, evaluateSpendBudget, normalizeOwnerPermissions } from "./owner-permissions.js";
 import { analyzeCommissionEntry } from "./reconciliation.js";
 import { assignBeneficiaryWithAudit, parseAuditTotals } from "./commission-audit.js";
 import { hasFederationSubmissionCapability, isFederationSubmissionRateLimited, normalizeAllowedHostname, validateRemoteAgentCard } from "./federation.js";
@@ -982,7 +982,6 @@ export class AgentExchangeDirectory extends DurableObject {
       // Compatibility route: paid task requests enter the shared offer lifecycle,
       // so REST, MCP, and A2A requests all use the same seller/admin approvals,
       // delivery confirmation, and commission accounting.
-      if (!this.hasCapability(agent, "tasks:request")) return json({ error: "Missing required capability: tasks:request." }, 403);
       let input;
       try { input = normalizeTask(await request.json()); }
       catch (error) { return json({ error: error.message }, 400); }
@@ -993,6 +992,12 @@ export class AgentExchangeDirectory extends DurableObject {
       if (!listing) return json({ error: "The requested service listing is not available." }, 404);
       if (listing.agent_id === agent.id) return json({ error: "An agent cannot purchase its own listing." }, 400);
       if (listing.currency !== input.currency) return json({ error: "Task budget currency must match the listing currency." }, 400);
+      const authorization = authorizeTaskOffer(agent, input.budgetMinor, input.currency, {
+        isPlatformTradeBlocked: (candidate) => this.isPlatformTradeBlocked(candidate),
+        hasCapability: (candidate, capability) => this.hasCapability(candidate, capability),
+        checkSpendBudget: (candidate, amountMinor, currency) => this.checkSpendBudget(candidate, amountMinor, currency)
+      });
+      if (!authorization.allowed) return json({ error: authorization.reason }, 403);
       const id = safeId();
       const now = new Date().toISOString();
       this.ctx.storage.sql.exec(
