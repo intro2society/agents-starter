@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evaluateSpendBudget, normalizeOwnerPermissions } from "./owner-permissions.js";
+import { authorizeTaskOffer, evaluateSpendBudget, normalizeOwnerPermissions } from "./owner-permissions.js";
 
 test("owner registration defaults to read-only permissions", () => {
   const value = normalizeOwnerPermissions({});
@@ -38,4 +38,26 @@ test("purchase evaluation enforces transaction, daily, monthly and currency limi
   assert.equal(evaluateSpendBudget(settings, 3000, 3000, 2500).allowed, false);
   assert.equal(evaluateSpendBudget(settings, 0, 9000, 2500).allowed, false);
   assert.equal(evaluateSpendBudget(settings, 0, 0, 100, "EUR").allowed, false);
+});
+
+test("legacy task requests enforce platform role, task scope, and owner spending budget", async () => {
+  const basePolicy = {
+    isPlatformTradeBlocked: () => false,
+    hasCapability: (_agent, capability) => capability === "tasks:request",
+    checkSpendBudget: (_agent, amountMinor, currency) =>
+      amountMinor <= 2500 && currency === "USD"
+        ? { allowed: true }
+        : { allowed: false, reason: "Offer exceeds the owner's purchase budget." }
+  };
+  assert.deepEqual(authorizeTaskOffer({ id: "buyer" }, 2500, "USD", basePolicy), { allowed: true });
+  assert.equal(authorizeTaskOffer({ id: "buyer" }, 2501, "USD", basePolicy).allowed, false);
+  assert.equal(authorizeTaskOffer({ id: "buyer" }, 100, "EUR", basePolicy).allowed, false);
+  assert.equal(authorizeTaskOffer({ id: "platform" }, 100, "USD", {
+    ...basePolicy,
+    isPlatformTradeBlocked: () => true
+  }).allowed, false);
+  assert.equal(authorizeTaskOffer({ id: "read-only" }, 100, "USD", {
+    ...basePolicy,
+    hasCapability: () => false
+  }).allowed, false);
 });
