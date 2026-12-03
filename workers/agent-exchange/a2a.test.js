@@ -106,7 +106,8 @@ const makeOfferRequest = (messageId = "message-1", brief = "Research the industr
 const dependencies = (store, agent = buyer) => ({
   agent, ...store,
   makeId: (() => { let n = 0; return () => `offer-${++n}`; })(),
-  normalizeTask
+  normalizeTask,
+  canSpend: () => ({ allowed: true })
 });
 
 test("A2A message/send creates a normal marketplace offer awaiting seller response", async () => {
@@ -288,7 +289,10 @@ test("A2A purchase requests are rejected when owner budget is exceeded", async (
 
 test("A2A purchase requests fail closed when owner budget verification is missing", async () => {
   const store = fakeStore();
-  const response = await handleA2A(makeOfferRequest(), dependencies(store));
+  const response = await handleA2A(makeOfferRequest(), {
+    ...dependencies(store),
+    canSpend: undefined
+  });
   assert.equal(response.status, 503);
   assert.match((await response.json()).error.message, /budget verification is unavailable/);
   assert.equal(store.offers.size, 0);
