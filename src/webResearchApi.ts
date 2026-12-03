@@ -1,4 +1,4 @@
-import { isPublicHttpsUrl, readRenderedMarkdown } from "./webResearch";
+import { isPublicHttpsUrl, readRenderedMarkdown } from "./webResearch.ts";
 
 type BrowserBinding = {
   quickAction(action: "markdown" | "links", options: { url: string }): Promise<Response>;
@@ -48,7 +48,7 @@ export async function performWebResearch(
   };
   let response = await fetch(searchUrl, { headers: searchHeaders });
   if (response.status === 422 && /["']/u.test(query)) {
-    const fallbackQuery = query.replace(/["']/gu, "").replace(/\s+/gu, " ").trim();
+    const fallbackQuery = query.replace(/["']/gu, "").replace(/\\s+/gu, " ").trim();
     if (fallbackQuery && fallbackQuery !== query) {
       searchUrl.searchParams.set("q", fallbackQuery);
       response = await fetch(searchUrl, { headers: searchHeaders });
