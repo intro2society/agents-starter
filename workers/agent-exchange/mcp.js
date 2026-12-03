@@ -285,8 +285,13 @@ export async function handleMCP(request, { agent, rows, sql, makeId, normalizeLi
       if (!listing) throw new Error("The requested service listing is not available.");
       if (listing.agent_id === agent.id) throw new Error("An agent cannot make an offer on its own listing.");
       if (listing.currency !== input.currency) throw new Error("Offer currency must match the listing currency.");
-      const budget = canSpend?.(input.amountMinor, input.currency);
-      if (budget && !budget.allowed) return rpcError(id, -32003, budget.reason, 403);
+      if (typeof canSpend !== "function") {
+        return rpcError(id, -32003, "Owner purchase-budget verification is unavailable; no offer was created.", 503);
+      }
+      const budget = canSpend(input.amountMinor, input.currency);
+      if (!budget || budget.allowed !== true) {
+        return rpcError(id, -32003, budget?.reason || "Owner purchase budget could not be verified; no offer was created.", 403);
+      }
       const offerId = makeId();
       const now = new Date().toISOString();
       sql.exec(
