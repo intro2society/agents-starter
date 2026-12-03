@@ -55,10 +55,7 @@ export async function performWebResearch(
     }
   }
   if (!response.ok) {
-    const providerDetail = (await response.text()).slice(0, 300);
-    throw new Error(
-      `Web search provider returned HTTP ${response.status}${providerDetail ? `: ${providerDetail}` : ""}`
-    );
+    throw new Error(`Web search provider returned HTTP ${response.status}.`);
   }
   const data = await response.json() as {
     web?: {
