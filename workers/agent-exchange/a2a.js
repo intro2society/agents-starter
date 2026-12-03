@@ -212,8 +212,13 @@ export async function handleA2A(request, { agent, rows, sql, makeId, normalizeTa
     if (!listing) return rpcError(id, -32602, "The requested service listing is not available.");
     if (listing.agent_id === agent.id) return rpcError(id, -32602, "An agent cannot request its own listing.");
     if (listing.currency !== input.currency) return rpcError(id, -32602, "Request currency must match the listing currency.");
-    const budget = canSpend?.(input.budgetMinor, input.currency);
-    if (budget && !budget.allowed) return rpcError(id, -32003, budget.reason, 403);
+    if (typeof canSpend !== "function") {
+      return rpcError(id, -32003, "Owner purchase-budget verification is unavailable; no offer was created.", 503);
+    }
+    const budget = canSpend(input.budgetMinor, input.currency);
+    if (!budget || budget.allowed !== true) {
+      return rpcError(id, -32003, budget?.reason || "Owner purchase budget could not be verified; no offer was created.", 403);
+    }
 
     // A2A messageId is the retry-safe idempotency key for this authenticated
     // buyer. A deterministic primary key plus INSERT OR IGNORE prevents JSON-RPC
