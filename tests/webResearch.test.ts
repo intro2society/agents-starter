@@ -5,6 +5,7 @@ import {
   isPublicHttpsUrl,
   readRenderedMarkdown
 } from "../src/webResearch.ts";
+import { performWebResearch } from "../src/webResearchApi.ts";
 
 test("accepts public HTTPS URLs", () => {
   assert.equal(isPublicHttpsUrl("https://example.com/path")?.hostname, "example.com");
@@ -101,4 +102,24 @@ test("rejects invalid targets and out-of-range crawl limits", async () => {
     () => crawlRenderedWebsite(browser, "https://example.com/", 6),
     /maxPages must be an integer/
   );
+});
+
+
+test("does not expose provider response bodies in web research errors", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response("sensitive provider diagnostic detail", { status: 401 });
+  try {
+    await assert.rejects(
+      () => performWebResearch({ BRAVE_SEARCH_API_KEY: "test-only-key" } as never, "test query", 1, false),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, "Web search provider returned HTTP 401.");
+        assert.equal(error.message.includes("sensitive provider diagnostic detail"), false);
+        return true;
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
