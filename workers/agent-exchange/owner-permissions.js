@@ -70,3 +70,13 @@ export function evaluateSpendBudget(settings, currentDailyMinor, currentMonthlyM
   }
   return { allowed: true };
 }
+
+export function authorizeTaskOffer(agent, amountMinor, currency, policy) {
+  if (policy.isPlatformTradeBlocked(agent)) {
+    return { allowed: false, reason: "Platform administrator/growth identities cannot create purchase requests." };
+  }
+  if (!policy.hasCapability(agent, "tasks:request")) {
+    return { allowed: false, reason: "Missing required capability: tasks:request." };
+  }
+  return policy.checkSpendBudget(agent, amountMinor, currency);
+}
