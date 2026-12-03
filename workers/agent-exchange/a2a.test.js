@@ -285,3 +285,11 @@ test("A2A purchase requests are rejected when owner budget is exceeded", async (
   assert.match((await response.json()).error.message, /daily purchase limit/);
   assert.equal(store.offers.size, 0);
 });
+
+test("A2A purchase requests fail closed when owner budget verification is missing", async () => {
+  const store = fakeStore();
+  const response = await handleA2A(makeOfferRequest(), dependencies(store));
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error.message, /budget verification is unavailable/);
+  assert.equal(store.offers.size, 0);
+});
