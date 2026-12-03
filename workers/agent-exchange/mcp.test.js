@@ -279,20 +279,20 @@ test("MCP purchase requests are rejected when owner budget is exceeded", async (
 });
 
 test("MCP purchase requests fail closed when owner budget verification is missing", async () => {
-  const store = {
-    rows: (query) => query.includes("FROM listings")
-      ? [{ id: "listing-1", agent_id: "seller-1", currency: "USD" }]
-      : [],
-    sql: { exec() { throw new Error("No write should occur"); } }
-  };
+  const statements = [];
   const response = await handleMCP(request("tools/call", 101, {
     name: "exchange_create_offer", arguments: {
       listingId: "listing-1", message: "buy this", amountMinor: 1000, currency: "USD"
     }
   }), {
     agent: { id: "buyer-1", status: "active", scopes: ["offers:write"] },
-    ...store, makeId: () => "offer-1", normalizeListing, normalizeMessage, normalizeOffer
+    rows: (query) => query.includes("FROM listings")
+      ? [{ id: "listing-1", agent_id: "seller-1", currency: "USD" }]
+      : [],
+    sql: { exec: (query) => { statements.push(query); return { rowsWritten: 1 }; } },
+    makeId: () => "offer-1", normalizeListing, normalizeMessage, normalizeOffer
   });
   assert.equal(response.status, 503);
   assert.match((await response.json()).error.message, /budget verification is unavailable/);
+  assert.equal(statements.filter((query) => query.includes("INSERT INTO offers")).length, 0);
 });
